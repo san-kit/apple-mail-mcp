@@ -3,6 +3,7 @@ import { McpServer, type RequestStateCodec } from "@modelcontextprotocol/server"
 import type { Audit } from "./audit.js";
 import type { Policy } from "./policy.js";
 import { registerAccountTools } from "./tools/accounts.js";
+import { registerMailboxTools } from "./tools/mailboxes.js";
 import { ConfigError } from "./config.js";
 import { type ConfirmState, type Env, KNOWN_TOOLS } from "./tools/util.js";
 
@@ -35,6 +36,7 @@ export function buildServer(policy: Policy, audit: Audit, stateCodec: RequestSta
   const env: Env = { server, policy, audit, stateCodec };
   // Registration order is the tools/list order (kept stable for client caching).
   registerAccountTools(env);
+  registerMailboxTools(env);
   // Fail closed on typos: an unknown name in APPLE_MAIL_DISABLED_TOOLS would leave the tool enabled.
   const unknown = [...policy.cfg.disabledTools].filter((n) => !KNOWN_TOOLS.has(n));
   if (unknown.length)
