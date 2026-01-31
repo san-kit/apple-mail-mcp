@@ -134,6 +134,52 @@ return pageOf(collect(targets, f), f, args.offset, args.limit, sumOpts);`,
   });
 
   defineTool(env, {
+    name: "search_messages",
+    title: "Search messages",
+    description:
+      "Search all permitted mailboxes (or one account / one mailbox): query (subject or sender), from, to, subject, body, dates, unread, flagged / flag color, attachments, replied. Trash and Junk are skipped unless included. Newest first, with {account, mailbox, id}.",
+    capability: "read",
+    input: z.object({
+      account: accountArg,
+      mailbox: mailboxArg
+        .optional()
+        .describe("Limit to one mailbox (path or alias)"),
+      include_trash: z.boolean().optional(),
+      include_junk: z.boolean().optional(),
+      ...filterShape,
+      ...paging,
+    }),
+    handler: async (a) => {
+      const f = pickFilters(a);
+      if (!hasFilter(f))
+        throw new Error(
+          "Give at least one search criterion (query, from, subject, body, since…). To browse, use list_messages.",
+        );
+      return {
+        data: await jxa(
+          `
+var targets = whereTargets({ account: args.account, mailbox: args.mailbox, include_trash: args.trash, include_junk: args.junk });
+// collect() counts Gmail label copies (INBOX + Important + All Mail…) once.
+var out = pageOf(collect(targets, args.f), args.f, args.offset, args.limit, { preview: args.preview });
+out.searched_mailboxes = targets.length;
+return out;`,
+          {
+            account: a.account ?? null,
+            mailbox: a.mailbox ?? null,
+            trash: !!a.include_trash,
+            junk: !!a.include_junk,
+            f,
+            offset: a.offset ?? 0,
+            limit: a.limit ?? 25,
+            preview: a.preview_chars ?? 0,
+          },
+          { timeoutMs: 600_000 },
+        ),
+      };
+    },
+  });
+
+  defineTool(env, {
     name: "get_message",
     title: "Read a message",
     description: `Full message: sender, recipients, dates, Message-ID, flags, attachment list, and the body (plain text by default, or the HTML part). Long bodies are paged with body_offset/max_chars. ${UNTRUSTED}`,
