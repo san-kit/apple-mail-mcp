@@ -151,4 +151,39 @@ return { accounts: out, smtp_servers: smtp, on_my_mac_mailboxes: localPermitted(
     }),
   });
 
+  defineTool(env, {
+    name: "check_mail",
+    title: "Check for new mail",
+    description:
+      "Fetch new messages now (all permitted accounts, or one). synchronize=true also runs a full sync of that account. Mail downloads folders other than the inbox (e.g. Junk, where a server may file new mail) on its own schedule, so mail filed there can take minutes to appear.",
+    capability: "read",
+    input: z.object({
+      account: accountArg,
+      synchronize: z
+        .boolean()
+        .optional()
+        .describe("Also run a full IMAP synchronization (requires account)"),
+    }),
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    handler: async ({ account, synchronize }) => ({
+      data: await jxa(
+        `
+var a = findAccount(args.account), names = a ? [a.name()] : allowedAccountNames(), unread = {};
+if (args.sync && !a) fail('synchronize needs an account');
+if (!a && !scoped()) Mail.checkForNewMail();
+else for (var i = 0; i < names.length; i++) Mail.checkForNewMail({ for: Mail.accounts.byName(names[i]) });
+if (args.sync) { if (!a) fail('synchronize needs an account'); Mail.synchronize({ with: a }); }
+delay(2);
+for (var j = 0; j < names.length; j++) { var ib = specialMailbox('inbox', Mail.accounts.byName(names[j])); if (ib && mailboxPermitted(names[j], ib.path)) unread[names[j]] = mailboxCounts(ib.mb).unread; }
+return { checked: names, synchronized: !!args.sync, inbox_unread: unread };`,
+        { account: account ?? null, sync: !!synchronize },
+      ),
+    }),
+  });
+
 }
