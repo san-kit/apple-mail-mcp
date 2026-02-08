@@ -256,4 +256,120 @@ return out;`,
     },
   });
 
+  defineTool(env, {
+    name: "list_attachments",
+    title: "List attachments",
+    description:
+      "Attachment names, MIME types, sizes and download state of a message (use save_attachments to save them).",
+    capability: "read",
+    input: z.object({ message: messageRef }),
+    handler: async ({ message }) => ({
+      data: await jxa(
+        `
+var g = getMsg(args.message);
+return { message: { account: g.account, mailbox: g.mailbox, id: g.m.id() }, attachments: safe(function () { return g.m.mailAttachments(); }, []).map(function (a) {
+  return { name: safe(function () { return a.name(); }), mime_type: safe(function () { return a.mimeType(); }), size: safe(function () { return a.fileSize(); }), downloaded: safe(function () { return a.downloaded(); }) };
+}) };`,
+        { message },
+      ),
+    }),
+  });
+
+  defineTool(env, {
+    name: "get_message_source",
+    title: "Raw message source / save .eml",
+    description:
+      "Raw RFC 822 source (all headers + MIME parts) of a message, paged — or saved as an .eml file when save_to_folder is given.",
+    capability: "read",
+    input: z.object({
+      message: messageRef,
+      save_to_folder: z
+        .string()
+        .optional()
+        .describe(
+          "Save as .eml into this folder (must be an allowed output folder, e.g. ~/Downloads)",
+        ),
+      max_chars: z
+        .number()
+        .int()
+        .min(100)
+        .max(200_000)
+        .optional()
+        .describe("Max characters returned (default 30000)"),
+      offset: z.number().int().min(0).optional(),
+    }),
+    handler: async (a) => {
+      const src = await getSource(a.message);
+      if (a.save_to_folder) {
+        const dir = checkOutputDir(env.policy.cfg, a.save_to_folder);
+        const subject = (
+          src.match(/^Subject:\s*(.*)$/im)?.[1] ?? "message"
+        ).slice(0, 80);
+        const p = writeNewFile(
+          dir,
+          `${safeFileName(subject, "message")}.eml`,
+          src,
+        );
+        return { data: { saved: p, bytes: Buffer.byteLength(src) } };
+      }
+      const w = windowOf(src, a.offset ?? 0, a.max_chars ?? 30_000);
+      return {
+        data: {
+          source: w.text,
+          length: w.length,
+          truncated: w.truncated,
+          next_offset: w.next_offset,
+          notice: UNTRUSTED,
+        },
+      };
+    },
+  });
+
+  defineTool(env, {
+    name: "get_thread",
+    title: "Get conversation",
+    description:
+      "All messages in the same conversation (same subject without Re:/Fwd:, across the account's permitted mailboxes including Sent), oldest first.",
+    capability: "read",
+    input: z.object({
+      message: messageRef,
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("Max messages (default 50)"),
+      preview_chars: paging.preview_chars,
+    }),
+    handler: async (a) => ({
+      data: await jxa(
+        `
+var g = getMsg(args.message), subj = String(safe(function () { return g.m.subject(); }, ''));
+var RE = /^\\s*((re|fw|fwd|aw|wg|sv|vs|antw|tr|rif|ref|res)(\\[\\d+\\])?\\s*:\\s*)+/i;
+function norm(s) { return String(s || '').replace(RE, '').replace(/\\s+/g, ' ').trim().toLowerCase(); }
+var key = norm(subj);
+if (!key) fail('The message has no subject to match a conversation on.');
+var targets = allMailboxes(g.account ? [g.account] : null, {});
+var f = { subject: subj.replace(RE, '').trim(), oldest_first: true };
+var page = pageOf(collect(targets, f), f, 0, args.limit * 3, { preview: args.preview, recipients: true });
+var seen = {}, msgs = [];
+for (var i = 0; i < page.messages.length && msgs.length < args.limit; i++) {
+  var s = page.messages[i];
+  if (norm(s.subject) !== key) continue;
+  var k = s.date + '|' + s.from;
+  if (seen[k]) continue; seen[k] = 1;
+  msgs.push(s);
+}
+return { subject: subj, count: msgs.length, messages: msgs };`,
+        {
+          message: a.message,
+          limit: a.limit ?? 50,
+          preview: a.preview_chars ?? 0,
+        },
+        { timeoutMs: 600_000 },
+      ),
+    }),
+  });
+
 }
