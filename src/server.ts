@@ -3,6 +3,7 @@ import { McpServer, type RequestStateCodec } from "@modelcontextprotocol/server"
 import type { Audit } from "./audit.js";
 import type { Policy } from "./policy.js";
 import { registerAccountTools } from "./tools/accounts.js";
+import { registerActionTools } from "./tools/actions.js";
 import { registerMailboxTools } from "./tools/mailboxes.js";
 import { registerMessageTools } from "./tools/messages.js";
 import { ConfigError } from "./config.js";
@@ -39,6 +40,7 @@ export function buildServer(policy: Policy, audit: Audit, stateCodec: RequestSta
   registerAccountTools(env);
   registerMessageTools(env);
   registerMailboxTools(env);
+  registerActionTools(env);
   // Fail closed on typos: an unknown name in APPLE_MAIL_DISABLED_TOOLS would leave the tool enabled.
   const unknown = [...policy.cfg.disabledTools].filter((n) => !KNOWN_TOOLS.has(n));
   if (unknown.length)
