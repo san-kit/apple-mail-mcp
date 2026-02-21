@@ -223,4 +223,62 @@ return res;`,
     to_mailbox: mailboxArg.describe("Destination mailbox path or alias"),
   };
 
+  defineTool(env, {
+    name: "move_messages",
+    title: "Move messages",
+    description: `Move messages to another mailbox (same or different account). Returns each message's new {account, mailbox, id} (ids change on move).${bulkNote}`,
+    capability: "organize",
+    input: z.object({ ...targetShape, ...destShape }),
+    handler: async (a, ctx) =>
+      bulk(env, ctx, a, {
+        action: `move to ${a.to_mailbox}`,
+        kind: "organize",
+        popup: (t) =>
+          `Move ${t.total} message(s) to ${a.to_account ? `${a.to_account} › ` : ""}${a.to_mailbox}?`,
+        audit: () => ({ to: `${a.to_account ?? ""}:${a.to_mailbox}` }),
+        run: (t) =>
+          jxa(
+            `${TRANSFER}
+var dest = resolveMailbox(args.to_account, args.to_mailbox);
+if (dest.parts) fail('Mailbox "' + args.to_mailbox + '" exists in several accounts (' + dest.parts.map(function (h) { return h.account; }).join(', ') + '); pass to_account.');
+return transfer(args.refs, function () { return dest; }, false);`,
+            {
+              refs: t.refs,
+              to_account: a.to_account ?? null,
+              to_mailbox: a.to_mailbox,
+            },
+            { timeoutMs: 600_000 },
+          ),
+      }),
+  });
+
+  defineTool(env, {
+    name: "copy_messages",
+    title: "Copy messages",
+    description: `Copy messages into another mailbox, keeping the originals. Returns the copies' refs.${bulkNote}`,
+    capability: "organize",
+    input: z.object({ ...targetShape, ...destShape }),
+    handler: async (a, ctx) =>
+      bulk(env, ctx, a, {
+        action: `copy to ${a.to_mailbox}`,
+        kind: "organize",
+        popup: (t) =>
+          `Copy ${t.total} message(s) to ${a.to_account ? `${a.to_account} › ` : ""}${a.to_mailbox}?`,
+        audit: () => ({ to: `${a.to_account ?? ""}:${a.to_mailbox}` }),
+        run: (t) =>
+          jxa(
+            `${TRANSFER}
+var dest = resolveMailbox(args.to_account, args.to_mailbox);
+if (dest.parts) fail('Mailbox "' + args.to_mailbox + '" exists in several accounts (' + dest.parts.map(function (h) { return h.account; }).join(', ') + '); pass to_account.');
+return transfer(args.refs, function () { return dest; }, true);`,
+            {
+              refs: t.refs,
+              to_account: a.to_account ?? null,
+              to_mailbox: a.to_mailbox,
+            },
+            { timeoutMs: 600_000 },
+          ),
+      }),
+  });
+
 }
