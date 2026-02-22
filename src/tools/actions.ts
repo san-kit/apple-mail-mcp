@@ -281,4 +281,66 @@ return transfer(args.refs, function () { return dest; }, true);`,
       }),
   });
 
+  defineTool(env, {
+    name: "archive_messages",
+    title: "Archive messages",
+    description: `Move messages to their account's Archive mailbox (Archive / Archives / [Gmail]/All Mail), like Mail's Archive button.${bulkNote}`,
+    capability: "organize",
+    input: z.object(targetShape),
+    handler: async (a, ctx) =>
+      bulk(env, ctx, a, {
+        action: "archive",
+        kind: "organize",
+        popup: (t) => `Archive ${t.total} message(s)?`,
+        run: (t) =>
+          jxa(
+            `${TRANSFER}
+return transfer(args.refs, function (g) {
+  if (!g.account) fail('On My Mac messages have no Archive mailbox; use move_messages.');
+  var ar = specialMailbox('archive', findAccount(g.account));
+  if (!ar) fail('Account "' + g.account + '" has no Archive mailbox; create one or use move_messages.');
+  return ar;
+}, false);`,
+            { refs: t.refs },
+            { timeoutMs: 600_000 },
+          ),
+      }),
+  });
+
+  defineTool(env, {
+    name: "set_junk",
+    title: "Mark as junk / not junk",
+    description: `Mark messages as junk and move them to the account's Junk mailbox (trains Mail's junk filter), or mark as not junk and move them back to the inbox.${bulkNote}`,
+    capability: "organize",
+    input: z.object({
+      ...targetShape,
+      junk: z.boolean().describe("true = junk, false = not junk"),
+      move: z
+        .boolean()
+        .optional()
+        .describe("Also move to Junk / back to Inbox (default true)"),
+    }),
+    handler: async (a, ctx) =>
+      bulk(env, ctx, a, {
+        action: a.junk ? "mark as junk" : "mark as not junk",
+        kind: "organize",
+        popup: (t) =>
+          `Mark ${t.total} message(s) as ${a.junk ? "junk" : "not junk"}?`,
+        run: (t) =>
+          jxa(
+            `${TRANSFER}
+for (var i = 0; i < args.refs.length; i++) { try { getMsg(args.refs[i]).m.junkMailStatus = args.junk; } catch (e) {} }
+if (!args.move) return { marked: args.refs.length, junk: args.junk };
+return transfer(args.refs, function (g) {
+  if (!g.account) fail('On My Mac messages have no Junk/Inbox mailbox.');
+  var d = specialMailbox(args.junk ? 'junk' : 'inbox', findAccount(g.account));
+  if (!d) fail('No ' + (args.junk ? 'Junk' : 'Inbox') + ' mailbox for ' + g.account);
+  return d;
+}, false);`,
+            { refs: t.refs, junk: a.junk, move: a.move !== false },
+            { timeoutMs: 600_000 },
+          ),
+      }),
+  });
+
 }
