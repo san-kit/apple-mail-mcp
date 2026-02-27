@@ -66,4 +66,96 @@ return out;`,
     }),
   });
 
+  defineTool(env, {
+    name: "create_mailbox",
+    title: "Create mailbox",
+    description:
+      "Create a mailbox (folder) in an account, or under On My Mac when account is omitted. 'Parent/Child' creates a nested mailbox (the parent is created if missing).",
+    capability: "organize",
+    input: z.object({
+      account: accountArg,
+      path: z
+        .string()
+        .min(1)
+        .max(500)
+        .describe('New mailbox path, e.g. "Receipts" or "Clients/Acme"'),
+    }),
+    handler: async ({ account, path }) => {
+      if (/[\u0000-\u001f]/.test(path))
+        throw new Error("Mailbox names cannot contain control characters.");
+      const data = await jxa<{
+        created: boolean;
+        account: string | null;
+        path: string;
+      }>(
+        `
+var a = findAccount(args.account), p = args.path.replace(/^\\/+|\\/+$/g, ''), an = a ? a.name() : null;
+if (!mailboxPermitted(an, p)) fail('Creating "' + p + '" is outside the mailboxes this server may access.');
+var scope = a || Mail;
+if (exists(scope.mailboxes.byName(p))) fail('Mailbox "' + p + '" already exists.');
+if (a) Mail.make({ new: 'mailbox', withProperties: { name: p }, at: a });
+else Mail.make({ new: 'mailbox', withProperties: { name: p } });
+for (var i = 0; i < 20 && !exists(scope.mailboxes.byName(p)); i++) delay(0.3);
+var out = { created: exists(scope.mailboxes.byName(p)), account: an, path: p };
+if (a && FOLDER_SYNC_RISK.indexOf(String(safe(function () { return a.accountType(); }, ''))) >= 0) out.note = FOLDER_NOTE;
+return out;`,
+        { account: account ?? null, path },
+      );
+      return { data, audit: { account: data.account, mailbox: data.path } };
+    },
+  });
+
+  defineTool(env, {
+    name: "rename_mailbox",
+    accountWide: true,
+    title: "Rename mailbox",
+    description:
+      "Rename a mailbox (its last path component). Messages stay in it.",
+    capability: "organize",
+    input: z.object({
+      account: accountArg,
+      mailbox: mailboxArg,
+      new_name: z.string().min(1).max(200).describe("New name (no '/')"),
+    }),
+    handler: async ({ account, mailbox, new_name }) => {
+      if (/[/\u0000-\u001f]/.test(new_name))
+        throw new Error("new_name must not contain '/' or control characters.");
+      const data = await jxa<{
+        account: string | null;
+        old_path: string;
+        new_path: string;
+      }>(
+        `
+var r = resolveMailbox(args.account, args.mailbox);
+if (r.unified) fail('Cannot rename a unified mailbox.');
+if (addressScoped()) fail('Mailboxes are shared by all addresses of the account; renaming is not available while access is limited to certain addresses.');
+assertPermitted(r);
+var np = r.path.split('/').slice(0, -1).concat([args.name]).join('/');
+if (!mailboxPermitted(r.account, np)) fail('The new name would move it outside the mailboxes this server may access.');
+if (exists((r.account ? Mail.accounts.byName(r.account) : Mail).mailboxes.byName(np))) fail('A mailbox named "' + np + '" already exists' + (r.account ? ' in ' + r.account : '') + '; pick another name.');
+r.mb.name = args.name;
+var out = { account: r.account, old_path: r.path, new_path: np };
+if (r.account && FOLDER_SYNC_RISK.indexOf(String(safe(function () { return Mail.accounts.byName(r.account).accountType(); }, ''))) >= 0) {
+  // Outlook can undo a scripted rename a few seconds later: watch for it.
+  var acct = Mail.accounts.byName(r.account);
+  for (var i = 0; i < 6; i++) {
+    delay(1);
+    if (!exists(acct.mailboxes.byName(np)) && exists(acct.mailboxes.byName(r.path))) fail('The server undid the rename: the mailbox is still called "' + r.path + '". Outlook/Exchange accounts may not accept renames by script; rename it in Mail or on the web.');
+  }
+  out.note = FOLDER_NOTE;
+}
+return out;`,
+        { account: account ?? null, mailbox, name: new_name },
+      );
+      return {
+        data,
+        audit: {
+          account: data.account,
+          mailbox: data.old_path,
+          new_path: data.new_path,
+        },
+      };
+    },
+  });
+
 }
