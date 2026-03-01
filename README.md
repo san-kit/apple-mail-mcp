@@ -33,3 +33,246 @@ That's it. With no settings, the AI can read, search and organize mail and save 
 - **Claude Code:** install the plugin (see [Claude Code](#claude-code)).
 
 > `npx -y @san-kit/apple-mail-mcp` downloads the server the first time and then runs it from the npm cache. To pin a version, use `@san-kit/apple-mail-mcp@1.0.0`.
+
+## macOS permissions
+
+**Automation (required).** The first time the server talks to Mail, macOS asks:
+
+> "Cursor" wants access to control "Mail".
+
+It names whichever app started the server: your terminal (Terminal, iTerm, Ghostty…) for command-line tools like Claude Code, Codex or OpenCode, or the app itself for Cursor, VS Code, Claude Desktop and so on. Click **Allow**.
+
+If you clicked **Don't Allow**, open **System Settings → Privacy & Security → Automation**, find that app, and turn on **Mail**. If the app isn't listed, run `tccutil reset AppleEvents` in a terminal. That resets the choice for every app, so macOS asks again.
+
+**Not needed:** Full Disk Access, your mail passwords, or any app-specific password. The server never reads Mail's files or your Keychain. Everything goes through Mail's own scripting interface.
+
+If Mail isn't running, the server starts it hidden in the background.
+
+## Configuration
+
+All settings are **environment variables**. Every setting is optional. Leave everything out to get the safe defaults.
+
+| Setting                                                           | Default                                              | In short                               |
+| ----------------------------------------------------------------- | ---------------------------------------------------- | -------------------------------------- |
+| [`APPLE_MAIL_READ_ONLY`](#apple_mail_read_only)                   | `false`                                              | `true` = only read and search          |
+| [`APPLE_MAIL_PERMISSIONS`](#apple_mail_permissions)               | `organize,draft`                                     | What it may do besides reading         |
+| [`APPLE_MAIL_ACCOUNTS`](#apple_mail_accounts)                     | all accounts                                         | Only these accounts                    |
+| [`APPLE_MAIL_ADDRESSES`](#apple_mail_addresses)                   | all addresses                                        | Only mail to/from these addresses      |
+| [`APPLE_MAIL_MAILBOXES`](#apple_mail_mailboxes)                   | all mailboxes                                        | Only these folders                     |
+| [`APPLE_MAIL_ALLOWED_RECIPIENTS`](#apple_mail_allowed_recipients) | anyone                                               | Only send to these addresses           |
+| [`APPLE_MAIL_CONFIRM`](#apple_mail_confirm)                       | `send,delete`                                        | Which actions need your Yes in a popup |
+| [`APPLE_MAIL_ATTACHMENT_DIRS`](#apple_mail_attachment_dirs)       | Downloads, Documents, Desktop, iCloud Drive, project | Where attachments may come from        |
+| [`APPLE_MAIL_OUTPUT_DIRS`](#apple_mail_output_dirs)               | Downloads, project, temp                             | Where files may be saved               |
+| [`APPLE_MAIL_MAX_BULK`](#apple_mail_max_bulk)                     | `100`                                                | Most messages one call may change      |
+| [`APPLE_MAIL_AUDIT_LOG`](#apple_mail_audit_log)                   | `~/Library/Logs/apple-mail-mcp/audit.log`            | Log of every change                    |
+| [`APPLE_MAIL_DISABLED_TOOLS`](#apple_mail_disabled_tools)         | none                                                 | Tools to hide                          |
+| [`APPLE_MAIL_TIMEOUT_MS`](#apple_mail_timeout_ms)                 | `180000`                                             | Time limit per Mail call               |
+| [`APPLE_MAIL_MAX_RESPONSE_CHARS`](#apple_mail_max_response_chars) | `60000`                                              | Size limit per tool answer             |
+
+### How values are written
+
+- **Lists** are separated by commas or new lines: `Work, Personal`. Spaces around items are ignored. Write `\,` for a comma inside an item.
+- **True/false** values accept `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`.
+- **Paths** must be absolute or start with `~/`.
+- **Names** of permissions, accounts and addresses are case-insensitive.
+- **Empty means default.** A setting left empty, or containing only spaces, counts as not set, so its default applies. Settings forms in AI apps send empty values for blank fields, and a blank field never switches off a safety feature. To turn confirmations or the audit log off, write `none` or `off` explicitly.
+- **Flags** work too. Every setting has a flag with the same name, e.g. `--read-only`, `--permissions=send`, `--addresses=me@example.com`. Flags win over environment variables.
+- **Fail-closed.** A misspelled or unknown `APPLE_MAIL_*` setting, or an invalid value, stops the server with an error message, so a typo can never quietly give more access than you meant. Your AI app shows the server as failed, and its MCP log contains the exact message.
+
+### `APPLE_MAIL_READ_ONLY`
+
+`true` means the AI can only read: list, search, read, export and save attachments. Nothing in Mail can be changed, written, sent or deleted. This setting wins over `APPLE_MAIL_PERMISSIONS`. If you set both, permissions are ignored and the server logs a warning.
+
+```
+APPLE_MAIL_READ_ONLY=true
+```
+
+### `APPLE_MAIL_PERMISSIONS`
+
+What the AI may do besides reading, as a comma-separated list. **Default: `organize,draft`.** Reading is always allowed. An empty value means the default.
+
+| Permission         | Allows                                                                                                                                    | Tools it adds                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `organize`         | Mark read/unread, flag, color, move, copy, archive, junk, create and rename folders, show things in Mail                                  | `update_messages`, `move_messages`, `copy_messages`, `archive_messages`, `set_junk`, `create_mailbox`, `rename_mailbox`, `show_in_mail`                            |
+| `draft`            | Write emails, replies and forwards and save them to Drafts, or open them in a compose window. Never sends. (Aliases: `drafts`, `compose`) | `compose_message`, `reply_message`, `forward_message`, `redirect_message`, `update_outgoing_message`, `send_draft`                                                 |
+| `send`             | Send email. **Includes `draft`.** Each send needs your confirmation (see [`APPLE_MAIL_CONFIRM`](#apple_mail_confirm))                     | adds `action: "send"` to the writing tools                                                                                                                         |
+| `delete`           | Move messages to Trash, empty mailboxes into Trash                                                                                 | `delete_messages`, `empty_mailbox`                                                                                                               |
+| `settings`         | Mail preferences, account settings, rules, signatures, importing mailboxes. These affect every account                                    | `update_settings`, `update_account`, `create_rule`, `update_rule`, `save_signature`, `import_mailbox` (+ `delete_rule`, `delete_signature` together with `delete`) |
+| `all`              | `organize`, `draft`, `send`, `delete` and `settings`                                                                                      |                                                                                                                                                                    |
+| `none` (or `read`) | Nothing besides reading. Same as `APPLE_MAIL_READ_ONLY=true`                                                                              |                                                                                                                                                                    |
+
+One advanced permission is **never included in `all`**. You have to name it:
+
+| Permission | Allows                                                                                                                                      | Notes                                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `scripts`  | `run_mail_script`: runs any AppleScript/JavaScript against Mail                                                                             | Raw scripts bypass every limit, so `scripts` **can't be combined** with `APPLE_MAIL_ACCOUNTS`, `ADDRESSES`, `MAILBOXES` or `ALLOWED_RECIPIENTS`. |
+
+Tools that aren't allowed are **hidden**: the AI never sees them. Each call is also checked again when it runs.
+
+```
+APPLE_MAIL_PERMISSIONS=organize                 # tidy up, but never write email
+APPLE_MAIL_PERMISSIONS=organize,draft,send      # also send (with confirmation)
+APPLE_MAIL_PERMISSIONS=all                      # everything except scripts
+```
+
+### `APPLE_MAIL_ACCOUNTS`
+
+Only these Mail accounts are visible. Everything in other accounts is invisible to every tool: it can't be listed, searched, read, changed or sent from.
+
+- Name an account by its **name** as shown in Mail (e.g. `Work`, `iCloud`), by one of its **email addresses**, or by its internal id.
+- `On My Mac` (or `local`) stands for your local folders. When this setting is used, local folders are hidden unless you list them.
+- If no entry matches an account, nothing is visible. `get_access_policy` then shows a warning.
+
+```
+APPLE_MAIL_ACCOUNTS=Work
+APPLE_MAIL_ACCOUNTS=Work, On My Mac
+APPLE_MAIL_ACCOUNTS=me@example.com
+```
+
+While accounts are limited, tools that affect **every** account are hidden: rules, signatures, Mail preferences and importing. `get_settings` stays available.
+
+### `APPLE_MAIL_ADDRESSES`
+
+Only mail **sent to or from** these email addresses is visible, and mail can only be **sent from** them. This is how you split one account between projects. For example, an iCloud account with several custom-domain addresses keeps all of them in one inbox.
+
+| Entry                                            | Means                                                  |
+| ------------------------------------------------ | ------------------------------------------------------ |
+| `me@example.com`                                 | exactly this address                                   |
+| `*@example.com`, `@example.com` or `example.com` | every address at this domain, including catch-all mail |
+| `!sales@example.com`                             | exclude this address (exclusions win)                  |
+
+`*` matches any characters except `@`. At least one entry must include something: `!x@example.com` alone, or `*`, stops the server with an error.
+
+```
+APPLE_MAIL_ADDRESSES=me@example.com
+APPLE_MAIL_ADDRESSES=*@example.com, !sales@example.com
+APPLE_MAIL_ADDRESSES=me@example.com, *@example.org
+```
+
+See [Address limits explained](#address-limits-explained) for exactly what counts as "to or from". While addresses are limited:
+
+- local folders are hidden, unless `APPLE_MAIL_ACCOUNTS` lists `On My Mac`;
+- tools that change things shared by every address of the account are hidden: renaming or deleting folders, erasing Trash, account settings, rules and signatures.
+
+### `APPLE_MAIL_MAILBOXES`
+
+Only these mailboxes (folders) are visible. A folder includes its sub-folders.
+
+| Entry                                                               | Means                                                                       |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `Clients/Acme`                                                      | the folder `Clients/Acme` (and below) in any account                        |
+| `Work:Clients/Acme`                                                 | only in the account `Work` (account name, email or id before the first `:`) |
+| `On My Mac:Projects`                                                | a local folder                                                              |
+| `Work:Projects/*`                                                   | `*` wildcard (can span levels): every folder under `Projects`               |
+| `Work:INBOX`, `inbox`, `sent`, `drafts`, `trash`, `junk`, `archive` | special mailboxes, matched per account whatever their real name             |
+
+Accounts with no matching entry are hidden. Local folders are hidden unless an entry applies to them, either an entry without an account part or one with `On My Mac:`.
+
+```
+APPLE_MAIL_MAILBOXES=Work:Clients/Acme, Work:INBOX
+APPLE_MAIL_MAILBOXES=inbox, archive
+```
+
+While mailboxes are limited, rules, signatures, preferences and importing are hidden, just like with `APPLE_MAIL_ACCOUNTS`.
+
+### `APPLE_MAIL_ALLOWED_RECIPIENTS`
+
+Mail can only be sent to these addresses: every To, Cc and Bcc recipient of a send must match. The same applies to auto-forward and redirect targets in rules. Sends to anyone else are refused before anything happens.
+
+| Entry                                            | Matches                                           |
+| ------------------------------------------------ | ------------------------------------------------- |
+| `boss@example.com`                               | exactly this address                              |
+| `*@example.com`, `@example.com` or `example.com` | anyone at `example.com` (not sub-domains)         |
+| `*.example.com`                                  | anyone at a sub-domain, e.g. `x@mail.example.com` |
+
+```
+APPLE_MAIL_ALLOWED_RECIPIENTS=*@example.com, partner@example.org
+```
+
+This setting only matters when `send` is allowed.
+
+### `APPLE_MAIL_CONFIRM`
+
+Which actions wait for your **Yes** in a confirmation popup. **Default: `send,delete`.**
+
+| Value      | Asks before                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------- |
+| `send`     | every send: compose, reply, forward, redirect, sending a draft or an open compose window |
+| `delete`   | moving messages to Trash, emptying or deleting mailboxes, deleting rules and signatures  |
+| `organize` | bulk changes: marking, flagging, moving, copying, archiving, junk                        |
+| `settings` | creating, changing and applying rules                                                    |
+| `all`      | all of the above                                                                         |
+| `none`     | nothing (can't be combined with other values)                                            |
+
+Some AI apps can't show popups (see [Confirmation popups](#confirmation-popups)). In those apps:
+
+- a **send** is saved to Drafts instead and the AI is told why (a redirect stays open in Mail for you to send);
+- other confirmed actions are refused with a message saying how to change the setting.
+
+Removing `send` from this list lets the AI send without asking. Only do that together with [`APPLE_MAIL_ALLOWED_RECIPIENTS`](#apple_mail_allowed_recipients).
+
+### `APPLE_MAIL_ATTACHMENT_DIRS`
+
+Folders that files may be attached from. **Default:** `~/Downloads`, `~/Documents`, `~/Desktop`, iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs`) and the _project folder_.
+
+The _project folder_ is the folder your AI app starts the server in, usually the project you have open. It only counts if it's inside your home folder and isn't the home folder itself.
+
+`*` allows any folder. Either way, some files are **always refused**:
+
+- anything outside your home folder (except temp folders);
+- anything in `~/Library` (except iCloud Drive);
+- hidden files and folders such as `.ssh` or `.env`;
+- keys, certificates and credential files (`id_rsa`, `*.pem`, `*.key`, `*.p12`, `.netrc` and similar);
+- files over 100 MB.
+
+This is what stops a malicious email from talking the AI into mailing your secrets out.
+
+```
+APPLE_MAIL_ATTACHMENT_DIRS=~/Documents/Invoices, ~/Desktop
+```
+
+### `APPLE_MAIL_OUTPUT_DIRS`
+
+Folders where the server may save files. That covers `save_attachments`, `export_messages` and `get_message_source` when it saves an `.eml` file. **Default:** `~/Downloads`, the project folder (see above) and the system temp folder.
+
+When the AI doesn't name a folder, files go to `~/Downloads`. If you remove `~/Downloads` from this list, the AI must pass an allowed folder. The always-refused locations listed above apply here too. The server creates new files only: it never overwrites existing ones, unless the AI explicitly asks to replace a file of the same name. It never follows symlinks, and files are readable only by you.
+
+```
+APPLE_MAIL_OUTPUT_DIRS=~/Downloads, ~/Documents/Mail Exports
+```
+
+### `APPLE_MAIL_MAX_BULK`
+
+The most messages one call may change or export. **Default: `100`**, allowed range `1`–`5000`. If more messages match, the call is refused and the AI is asked to narrow it down. This applies to the bulk tools (`update_messages`, `move_messages`, `copy_messages`, `archive_messages`, `set_junk`, `delete_messages`, `export_messages`).
+
+### `APPLE_MAIL_AUDIT_LOG`
+
+A file that records every call that **changes something**, plus every refused attempt. **Default:** `~/Library/Logs/apple-mail-mcp/audit.log`. Set it to `off` to disable it, or to a path to move it.
+
+Each line is a JSON record with:
+
+- the time, tool name, permission used, outcome and duration;
+- what was affected: message counts, mailbox names, account, rule or signature name, and recipient addresses for sends.
+
+**Message bodies and subjects are never logged.** Plain reading isn't logged. The file is created readable only by you (mode 600). You can open it in Console.app.
+
+```
+APPLE_MAIL_AUDIT_LOG=off
+APPLE_MAIL_AUDIT_LOG=~/Documents/mail-audit.log
+```
+
+### `APPLE_MAIL_DISABLED_TOOLS`
+
+Tool names to hide, even if their permission is on. A name that isn't a tool stops the server, so a typo can't leave a tool you meant to hide switched on.
+
+```
+APPLE_MAIL_DISABLED_TOOLS=export_messages, get_message_source
+```
+
+### `APPLE_MAIL_TIMEOUT_MS`
+
+How long one call to Mail may take, in milliseconds. **Default: `180000`** (3 minutes), range `5000`–`3600000`. Heavy operations have their own limit of 10 minutes: searching all mailboxes, bulk changes, exports and insights. Raise this setting if Mail is slow with very large mailboxes.
+
+### `APPLE_MAIL_MAX_RESPONSE_CHARS`
+
+The most text one tool answer may contain. **Default: `60000`**, range `2000`–`2000000`. Longer answers are cut, and the AI is told to page with `limit`, `offset` or `max_chars`. Lower it to save your AI's context window, or raise it if your model has a large one.
