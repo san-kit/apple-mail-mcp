@@ -372,4 +372,74 @@ return { subject: subj, count: msgs.length, messages: msgs };`,
     }),
   });
 
+  defineTool(env, {
+    name: "get_selected_messages",
+    title: "Messages selected in Mail",
+    description: `The message(s) the user has selected in Mail ("this email"), with sender, recipients and optionally the body, plus the selected mailbox. ${UNTRUSTED}`,
+    capability: "read",
+    input: z.object({
+      include_body: z
+        .boolean()
+        .optional()
+        .describe("Include the plain-text body (default true)"),
+      max_chars: z
+        .number()
+        .int()
+        .min(100)
+        .max(100_000)
+        .optional()
+        .describe("Max body characters per message (default 20000)"),
+    }),
+    handler: async (a) => ({
+      data: await jxa(
+        `
+var sel = safe(function () { return Mail.selection(); }, []), out = [], hidden = 0;
+for (var i = 0; i < sel.length && i < 50; i++) {
+  var m = sel[i], mb = m.mailbox(), an = mbAccountName(mb), path = mailboxPath(mb, an !== null);
+  if (!mailboxPermitted(an, path) || !msgPermitted(m)) { hidden++; continue; }
+  var s = summarize(m, an, path, { recipients: true, attachments: true });
+  if (args.body) s.body = clip(safe(function () { return m.content(); }, ''), args.max);
+  out.push(s);
+}
+var mbs = [];
+if (Mail.messageViewers.length) {
+  var sm = safe(function () { return Mail.messageViewers[0].selectedMailboxes(); }, []);
+  for (var j = 0; j < sm.length; j++) { var a2 = mbAccountName(sm[j]), p2 = safe(function () { return mailboxPath(sm[j], a2 !== null); }); if (p2 && mailboxPermitted(a2, p2)) mbs.push({ account: a2, mailbox: p2 }); }
+}
+var res = { selected: out, selected_mailboxes: mbs };
+if (hidden) res.hidden = hidden + ' selected message(s) are outside the accounts/mailboxes this server may access';
+if (!out.length && !hidden) res.note = 'Nothing is selected in Mail.';
+return res;`,
+        { body: a.include_body !== false, max: a.max_chars ?? 20_000 },
+      ),
+    }),
+  });
+
+  defineTool(env, {
+    name: "show_in_mail",
+    title: "Show in Mail",
+    description:
+      "Bring Mail to the front showing a mailbox, or open specific messages in their own windows (max 20; opening marks them read).",
+    capability: "organize",
+    input: z.object({
+      account: accountArg,
+      mailbox: mailboxArg.optional(),
+      messages: z
+        .array(messageRef)
+        .max(20)
+        .optional()
+        .describe("Messages to open"),
+    }),
+    handler: async (a) => {
+      if (a.messages?.length)
+        return {
+          data: {
+            opened: await openMessages(a.messages),
+            note: "Each message opens in its own Mail window.",
+          },
+        };
+      if (!a.mailbox) throw new Error("Pass mailbox or messages.");
+      return { data: await selectInViewer(a.account, a.mailbox) };
+    },
+  });
 }
