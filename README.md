@@ -34,6 +34,99 @@ That's it. With no settings, the AI can read, search and organize mail and save 
 
 > `npx -y @san-kit/apple-mail-mcp` downloads the server the first time and then runs it from the npm cache. To pin a version, use `@san-kit/apple-mail-mcp@1.0.0`.
 
+## Set it up in your AI app
+
+### OpenCode
+
+Add it with one command. Without `--global`, it goes into the current project's config:
+
+```bash
+opencode mcp add apple-mail --global \
+  --env APPLE_MAIL_PERMISSIONS=organize,draft \
+  --env APPLE_MAIL_ACCOUNTS=Work \
+  -- npx -y @san-kit/apple-mail-mcp
+```
+
+Or edit the config yourself. **Global:** `~/.config/opencode/opencode.json` (or `.jsonc`). **Project:** `opencode.json` (or `.jsonc`) in the project folder, or `.opencode/opencode.json`.
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "apple-mail": {
+        "type": "local",
+        "command": ["npx", "-y", "@san-kit/apple-mail-mcp"],
+        "environment": {
+          "APPLE_MAIL_PERMISSIONS": "organize,draft",
+          "APPLE_MAIL_ACCOUNTS": "Work",
+        },
+      },
+    },
+  },
+}
+```
+
+- A project entry named `apple-mail` replaces the whole global entry. Settings aren't merged, so repeat every setting you want in the project.
+- Values can use your environment as `"{env:NAME}"`.
+- OpenCode 1.x puts servers directly under `"mcp"`, without `"servers"`.
+- Restart OpenCode after editing.
+
+### Claude Code
+
+**As a plugin** (Claude Code 2.1.275 or later). In a terminal:
+
+```bash
+claude plugin install apple-mail --marketplace san-kit/apple-mail-mcp
+```
+
+Or inside Claude Code, in two steps:
+
+```
+/plugin marketplace add san-kit/apple-mail-mcp
+/plugin install apple-mail@apple-mail-mcp
+```
+
+To install from a local copy, use its path instead of `san-kit/apple-mail-mcp`. The plugin has four optional settings: `permissions`, `accounts`, `addresses` and `confirm`. Empty means the safe defaults. Set them while installing with `--config permissions=organize,draft`, or later: `claude plugin configure apple-mail` shows them.
+
+**Or add it with one command.** Put the name first, then the `--env` pairs, then `--`:
+
+```bash
+claude mcp add apple-mail --scope user \
+  --env APPLE_MAIL_PERMISSIONS=organize,draft \
+  --env APPLE_MAIL_ACCOUNTS=Work \
+  -- npx -y @san-kit/apple-mail-mcp
+```
+
+| `--scope`         | Applies to                                 | Stored in                              |
+| ----------------- | ------------------------------------------ | -------------------------------------- |
+| `user`            | all your projects                          | `~/.claude.json`                       |
+| `local` (default) | the current project, just for you          | `~/.claude.json`, under that project   |
+| `project`         | the current project, shared with your team | `.mcp.json` in the project (commit it) |
+
+`--scope project` writes this `.mcp.json`, which you can also create by hand:
+
+```json
+{
+  "mcpServers": {
+    "apple-mail": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@san-kit/apple-mail-mcp"],
+      "env": {
+        "APPLE_MAIL_PERMISSIONS": "organize,draft",
+        "APPLE_MAIL_ACCOUNTS": "Work"
+      }
+    }
+  }
+}
+```
+
+- **Precedence.** When the same name exists in several scopes, `local` beats `project`, which beats `user`. The winning entry is used as a whole.
+- **Variables.** Values can use `${VAR}` or `${VAR:-default}`.
+- **Approval.** Claude Code asks you to approve servers from a project's `.mcp.json`.
+- **Checking.** Check the server with `claude mcp list`, or `/mcp` inside Claude Code.
+
 ## macOS permissions
 
 **Automation (required).** The first time the server talks to Mail, macOS asks:
