@@ -158,4 +158,33 @@ return out;`,
     },
   });
 
+  defineTool(env, {
+    name: "import_mailbox",
+    title: "Import mailbox",
+    description:
+      "Import an Apple Mail .mbox folder or standard mbox file into On My Mac › Import.",
+    capability: "settings",
+    global: true,
+    input: z.object({
+      path: z.string().describe("Path to the .mbox file/folder (~ allowed)"),
+    }),
+    handler: async ({ path }) => {
+      const p = expandHome(path);
+      if (!existsSync(p)) throw new Error(`File not found: ${p}`);
+      const why = sensitiveReason(p);
+      if (why) throw new Error(`Refusing to import ${p}: it is ${why}.`);
+      if (!statSync(p).isDirectory() && !statSync(p).isFile())
+        throw new Error(`${p} is not a file or folder`);
+      await jxa(`Mail.importMailMailbox({ at: Path(args.p) }); return true;`, {
+        p,
+      });
+      return {
+        data: {
+          imported: p,
+          note: "Mail imports in the background into On My Mac › Import; check list_mailboxes shortly.",
+        },
+        audit: { path: p },
+      };
+    },
+  });
 }
