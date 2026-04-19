@@ -369,3 +369,39 @@ How long one call to Mail may take, in milliseconds. **Default: `180000`** (3 mi
 ### `APPLE_MAIL_MAX_RESPONSE_CHARS`
 
 The most text one tool answer may contain. **Default: `60000`**, range `2000`–`2000000`. Longer answers are cut, and the AI is told to page with `limit`, `offset` or `max_chars`. Lower it to save your AI's context window, or raise it if your model has a large one.
+
+## Tools
+
+Which tools the AI sees depends on your [permissions](#apple_mail_permissions). The **Needs** column shows the permission each tool requires. _read_ is always on.
+
+### Reading and searching
+
+| Tool                    | What it does                                                                                                                                                                         | Needs |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
+| `list_messages`         | Messages in a mailbox (default: all inboxes), newest first, with filters and paging.                                                                                                 | read  |
+| `search_messages`       | Searches all mailboxes, or one account or mailbox, by text, sender, recipient, subject, body, date, unread, flag (color), attachments or replied. Skips Trash and Junk unless asked. | read  |
+| `get_message`           | A full message: sender, recipients, dates, flags, attachment list, and the body as text or HTML, paged for long emails. Can mark it read (with `organize`).                          | read  |
+| `get_thread`            | Every message in the same conversation, including your replies from Sent, oldest first.                                                                                              | read  |
+| `get_selected_messages` | The message(s) you have selected in Mail, so you can say "this email".                                                                                                               | read  |
+| `list_attachments`      | Attachment names, types, sizes and download state.                                                                                                                                   | read  |
+| `get_message_source`    | The raw source of a message (all headers and MIME parts), or saves it as an `.eml` file.                                                                                             | read  |
+
+### Files and export
+
+| Tool               | What it does                                                                                                                           | Needs |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `save_attachments` | Saves a message's attachments (all or named ones) to an allowed folder.                                                                | read  |
+| `export_messages`  | Exports messages (a list or a filter) as `eml`, `mbox`, `txt`, `md`, `html` or `json`. Exported HTML blocks scripts and remote images. | read  |
+
+### Organizing
+
+| Tool               | What it does                                                                                              | Needs    |
+| ------------------ | --------------------------------------------------------------------------------------------------------- | -------- |
+| `update_messages`  | Marks read/unread, flags (with color), highlights a row, sets junk status.                                | organize |
+| `move_messages`    | Moves messages to another folder, in the same or another account. Returns their new references.           | organize |
+| `copy_messages`    | Copies messages to another folder.                                                                        | organize |
+| `archive_messages` | Moves messages to their account's Archive, like Mail's Archive button.                                    | organize |
+| `set_junk`         | Marks as junk and moves to Junk (trains Mail's filter), or marks as not junk and moves back to the Inbox. | organize |
+| `create_mailbox`   | Creates a folder, including nested ones (`Clients/Acme`).                                                 | organize |
+| `rename_mailbox`   | Renames a folder.                                                                                         | organize |
+| `show_in_mail`     | Brings Mail to the front showing a folder, or opens specific messages in their own windows.               | organize |
