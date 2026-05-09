@@ -584,4 +584,142 @@ function whereTargets(w) {
   if (w.mailbox) return concreteMailboxes(resolveMailbox(w.account, w.mailbox));
   return allMailboxes(w.account ? [w.account] : null, { includeTrash: !!w.include_trash, includeJunk: !!w.include_junk });
 }
+
+// ---------------------------------------------------------------- compose
+
+function addRecipients(om, p) {
+  var kinds = [['to', 'ToRecipient', 'toRecipients'], ['cc', 'CcRecipient', 'ccRecipients'], ['bcc', 'BccRecipient', 'bccRecipients']];
+  for (var k = 0; k < kinds.length; k++) {
+    var list = (p && p[kinds[k][0]]) || [];
+    for (var i = 0; i < list.length; i++) {
+      var props = { address: list[i].address };
+      if (list[i].name) props.name = list[i].name;
+      om[kinds[k][2]].push(Mail[kinds[k][1]](props));
+    }
+  }
+}
+function clearRecipients(om, kind) {
+  var coll = om[kind + 'Recipients'];
+  for (var n = coll.length - 1; n >= 0; n--) Mail.delete(coll[n]);
+}
+function attachFiles(om, paths) {
+  for (var i = 0; i < (paths || []).length; i++) om.content.attachments.push(Mail.Attachment({ fileName: Path(paths[i]) }));
+  if (paths && paths.length) delay(Math.min(5, 0.5 + paths.length * 0.5));
+}
+/** "me@x.com" -> "Account Full Name <me@x.com>" (as Mail itself sends), unless a name is given. */
+function senderWithName(from) {
+  if (!from || /</.test(from)) return from;
+  var a = addrOf(from), all = acctInfo();
+  for (var i = 0; i < all.length; i++) if (all[i].emails.indexOf(a) >= 0) {
+    var fn = safe(function () { return Mail.accounts.byName(all[i].name).fullName(); }, '');
+    return fn ? fn + ' <' + a + '>' : a;
+  }
+  return from;
+}
+/**
+ * Which of the user's addresses to answer or forward a message from: the address it
+ * was delivered to (Original-Recipient, To, Cc) if this server may use it, else the
+ * first permitted address of the message's own account, else Mail's default.
+ */
+function ownSenderFor(g) {
+  var m = g.m, info = g.account ? infoFor(g.account) : null, own = info ? info.emails : [];
+  var addressed = emailsIn(firstOf(safe(function () { return m.headers.whose({ name: 'original-recipient' }).content(); }, [])))
+    .concat(safe(function () { return m.toRecipients.address(); }, []).map(lc), safe(function () { return m.ccRecipients.address(); }, []).map(lc));
+  for (var i = 0; i < addressed.length; i++) if (own.indexOf(addressed[i]) >= 0 && addrPermitted(addressed[i])) return senderWithName(addressed[i]);
+  var usable = own.filter(addrPermitted);
+  if (usable.length) return senderWithName(usable[0]);
+  return scoped() ? defaultSender() : null;
+}
+function checkSender(from) {
+  if (!from) return;
+  var allowed = allowedSenderAddresses(), want = addrOf(from);
+  var all = allowed || [].concat.apply([], acctInfo().map(function (x) { return x.emails; }));
+  if (all.indexOf(want) < 0) fail('from must be one of your ' + (allowed ? 'permitted ' : '') + 'account addresses: ' + all.join(', '));
+}
+function outgoingInfo(om) {
+  return {
+    outgoing_id: safe(function () { return om.id(); }),
+    subject: safe(function () { return om.subject(); }, ''),
+    from: safe(function () { return om.sender(); }, ''),
+    to: recips(om.toRecipients), cc: recips(om.ccRecipients), bcc: recips(om.bccRecipients),
+    attachments: safe(function () { return om.content.attachments.length; }, 0),
+    visible: safe(function () { return om.visible(); })
+  };
+}
+/** An open compose window by id (invisible compose messages, e.g. left by other tools, are ignored). */
+function outgoingById(id) {
+  var om = Mail.outgoingMessages.byId(id);
+  try { om.id(); } catch (e) { fail('No open compose message with outgoing_id ' + id + '; see list_outgoing_messages.'); }
+  if (safe(function () { return om.visible(); }, true) === false) fail('No open compose message with outgoing_id ' + id + '; see list_outgoing_messages.');
+  if (!senderPermitted(safe(function () { return om.sender(); }, ''))) fail('That compose message belongs to an account this server may not access.');
+  return om;
+}
+
+/** Sorted, lower-cased To+Cc+Bcc addresses: identifies "the same email" among drafts. */
+function recipientKey(m) {
+  return addressKey(recipObjs(m.toRecipients).concat(recipObjs(m.ccRecipients), recipObjs(m.bccRecipients)).map(function (r) { return r.address; }));
+}
+/** Unique, lower-cased, sorted addresses joined: servers drop duplicate recipients. */
+function addressKey(list) { return uniq(list.map(lc)).sort().join(','); }
+function uniq(list) { var seen = {}, out = []; for (var i = 0; i < list.length; i++) if (!seen[list[i]]) { seen[list[i]] = 1; out.push(list[i]); } return out; }
+
+/** Recent drafts (newest first) with this subject AND these recipients: copies of the email this call wrote. */
+function recentCopies(subject, sinceMs, want) {
+  var names = allowedAccountNames(), out = [];
+  for (var i = 0; i < names.length; i++) {
+    var d = specialMailbox('drafts', Mail.accounts.byName(names[i]));
+    if (!d) continue;
+    var spec = d.mb.messages.whose({ _and: [{ subject: subject }, { dateReceived: { _greaterThanEquals: new Date(sinceMs) } }] });
+    var ids = safe(function () { return spec.id(); }, []), dates = safe(function () { return spec.dateReceived(); }, []);
+    for (var j = 0; j < ids.length; j++) {
+      var m = d.mb.messages.byId(ids[j]);
+      // A same-subject draft to other people is a different email: never touch it.
+      if (safe(function () { return recipientKey(m); }, null) === want) out.push({ m: m, id: ids[j], d: dates[j] ? dates[j].getTime() : 0, box: d });
+    }
+  }
+  out.sort(function (a, b) { return b.d - a.d; });
+  return out;
+}
+
+/** The draft saved by this call; Mail sometimes keeps an extra autosaved copy of it, which is removed. */
+function settleDraft(subject, t0, want) {
+  var found = [];
+  for (var tries = 0; tries < 20 && !found.length; tries++) {
+    if (tries) delay(0.75);
+    found = recentCopies(subject, t0 - 10000, want);
+  }
+  if (!found.length) return { draft: null };
+  var keep = found[0], removed = 0, handled = [keep.id];
+  for (var k = 1; k < found.length; k++) { handled.push(found[k].id); try { Mail.delete(found[k].m); removed++; } catch (e) {} }
+  // Gmail: older server versions of this draft (same Message-ID, other ids) can linger in All Mail.
+  var mid = safe(function () { return keep.m.messageId(); });
+  if (mid) removed += removeOtherCopies(keep.box.account, [mid], handled);
+  return { draft: { account: keep.box.account, mailbox: keep.box.path, id: keep.id }, duplicates_removed: removed };
+}
+
+/** action: open (leave the window for the user), draft (save to Drafts and close), send (Mail closes it). */
+function finish(om, action, t0) {
+  var info = outgoingInfo(om);
+  if (action === 'send') {
+    var sent = Mail.send(om);
+    info.status = sent === false ? 'send_failed' : 'sent';
+    delete info.visible; delete info.outgoing_id;
+    return info;
+  }
+  if (action === 'draft') {
+    var subject = info.subject, want = recipientKey(om);
+    Mail.save(om);
+    // Close right away: an open compose message keeps re-saving itself (deleted drafts come back).
+    Mail.close(om, { saving: 'no' });
+    info.status = 'saved_to_drafts';
+    delete info.outgoing_id; delete info.visible;
+    var s = settleDraft(subject, t0 || Date.now(), want);
+    if (s.draft) info.draft = s.draft;
+    if (s.duplicates_removed) info.duplicates_removed = s.duplicates_removed;
+    return info;
+  }
+  Mail.activate();
+  info.status = 'open_in_compose_window';
+  return info;
+}
 `;
