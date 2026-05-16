@@ -555,4 +555,277 @@ export function registerComposeTools(env: Env) {
     },
   });
 
+  defineTool(env, {
+    name: "reply_message",
+    title: "Reply / reply all",
+    description: `Reply to a message: your text on top, the original quoted below. Saved to Drafts by default; nothing stays open on screen.${sendNote}`,
+    capability: "compose",
+    input: z.object({
+      message: messageRef,
+      body: z.string().max(500_000).describe("Your reply"),
+      format: formatArg,
+      reply_all: z
+        .boolean()
+        .optional()
+        .describe("Reply to all recipients (default false)"),
+      quote_original: z
+        .boolean()
+        .optional()
+        .describe("Quote the original below your text (default true)"),
+      cc: addressList,
+      bcc: addressList,
+      from: z
+        .string()
+        .max(320)
+        .optional()
+        .describe("Send from this address of yours"),
+      attachments: fileList,
+      action: actionArg,
+    }),
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: canSend,
+    },
+    handler: async (a, ctx) => {
+      const t0 = Date.now();
+      const extra = recipients({ cc: a.cc, bcc: a.bcc });
+      const files = (a.attachments ?? []).map((p) =>
+        checkAttachment(env.policy.cfg, p),
+      );
+      const rich = prepareBody(a.body, a.format);
+      // Read-only: who the reply goes to, the subject, the quote, and the sender.
+      const pv = await jxa<{
+        to: string[];
+        cc: string[];
+        subject: string;
+        quote: string;
+        sender: string | null;
+      }>(
+        `
+checkSender(args.from);
+var g = getMsg(args.message), m = g.m, mine = [].concat.apply([], acctInfo().map(function (x) { return x.emails; }));
+var primary = headerAddresses(safe(function () { return m.replyTo(); }, '')); if (!primary.length) primary = headerAddresses(safe(function () { return m.sender(); }, ''));
+var to = primary.slice(), cc = [];
+// Recipients' real addresses only: a display name that contains an address ("x@evil.example" <bob@…>) adds nobody.
+if (args.all) {
+  safe(function () { return m.toRecipients.address(); }, []).map(lc).forEach(function (x) { if (to.indexOf(x) < 0) to.push(x); });
+  safe(function () { return m.ccRecipients.address(); }, []).map(lc).forEach(function (x) { if (to.indexOf(x) < 0 && cc.indexOf(x) < 0) cc.push(x); });
+}
+// A sender shown as "a@x.com <a@x.com>" yields the same address twice: keep each once.
+primary = uniq(primary);
+var others = uniq(to).filter(function (x) { return mine.indexOf(x) < 0; }); to = others.length ? others : primary;
+cc = uniq(cc).filter(function (x) { return mine.indexOf(x) < 0 && to.indexOf(x) < 0; });
+var subj = String(safe(function () { return m.subject(); }, ''));
+if (!/^\\s*re\\s*:/i.test(subj)) subj = 'Re: ' + subj;
+var quote = '';
+if (args.quote) {
+  var who = safe(function () { return m.sender(); }, ''), when = safe(function () { return m.dateSent(); });
+  var text = clip(String(safe(function () { return m.content(); }, '')).replace(/\\r\\n?/g, '\\n'), 30000);
+  var whenStr = when ? safe(function () { return when.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }); }, String(when)) : '';
+  quote = '\\n\\nOn ' + whenStr + ', ' + who + ' wrote:\\n\\n' + text.split('\\n').map(function (l) { return l ? '> ' + l : '>'; }).join('\\n');
+}
+var sender = args.from ? senderWithName(args.from) : ownSenderFor(g);
+return { to: to, cc: cc, subject: subj, quote: quote, sender: sender };`,
+        {
+          message: a.message,
+          all: !!a.reply_all,
+          quote: a.quote_original !== false,
+          from: a.from ?? null,
+        },
+      );
+      const rcpt: Rcpt = {
+        to: pv.to.map((x) => ({ address: x })),
+        cc: [...pv.cc.map((x) => ({ address: x })), ...extra.cc],
+        bcc: extra.bcc,
+      };
+      const g = await gateSend(
+        env,
+        ctx,
+        a.action ?? "draft",
+        rcpt,
+        preview(
+          {
+            from: pv.sender,
+            rcpt,
+            subject: pv.subject,
+            body: rich.text,
+            attachments: files,
+          },
+          "Send this reply?",
+        ),
+        {
+          message: a.message,
+          sender: pv.sender,
+          body: rich.text,
+          quote: pv.quote,
+          files,
+        },
+      );
+      if ("result" in g) return g.result;
+      if (g.action !== "open")
+        return composeAndFinish(
+          {
+            subject: pv.subject,
+            rich: { text: rich.text + pv.quote, runs: rich.runs },
+            sender: pv.sender,
+            rcpt,
+            attachments: files,
+          },
+          g.action,
+          t0,
+          { note: g.note, data: { in_reply_to: a.message } },
+        );
+      // The user wants the window: use Mail's own reply (keeps threading headers).
+      const id = (
+          await jxa<{ id: number }>(
+            `
+var g = getMsg(args.message), r = Mail.reply(g.m, { openingWindow: true, replyToAll: !!args.all });
+delay(1);
+r.content = args.body + args.quote;
+if (args.sender) r.sender = args.sender;
+addRecipients(r, args.extra);
+attachFiles(r, args.attachments);
+return { id: r.id() };`,
+            {
+              message: a.message,
+              all: !!a.reply_all,
+              body: rich.text,
+              quote: pv.quote,
+              sender: pv.sender,
+              extra,
+              attachments: files,
+            },
+          )
+        ).id;
+      return complete(id, g.action, t0, rich, rcpt, {
+        note: g.note,
+        data: { in_reply_to: a.message },
+      });
+    },
+  });
+
+  defineTool(env, {
+    name: "forward_message",
+    title: "Forward",
+    description: `Forward a message with its attachments; optional note above the forwarded content. Saved to Drafts by default; nothing stays open on screen.${sendNote}`,
+    capability: "compose",
+    input: z.object({
+      message: messageRef,
+      to: addressList,
+      cc: addressList,
+      bcc: addressList,
+      body: z
+        .string()
+        .max(500_000)
+        .optional()
+        .describe("Your note above the forwarded message"),
+      format: formatArg,
+      include_attachments: z
+        .boolean()
+        .optional()
+        .describe("Keep the original attachments (default true)"),
+      from: z
+        .string()
+        .max(320)
+        .optional()
+        .describe("Send from this address of yours"),
+      attachments: fileList,
+      action: actionArg,
+    }),
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: canSend,
+    },
+    handler: async (a, ctx) => {
+      const t0 = Date.now();
+      const rcpt = recipients(a);
+      const files = (a.attachments ?? []).map((p) =>
+        checkAttachment(env.policy.cfg, p),
+      );
+      const rich = prepareBody(a.body, a.format);
+      const keep = a.include_attachments !== false;
+      const pv = await jxa<{
+        subject: string;
+        sender: string | null;
+        attachments: string[];
+        forwarded: string;
+      }>(
+        `checkSender(args.from);
+var g = getMsg(args.message), m = g.m, when = safe(function () { return m.dateSent(); });
+var hdr = '\\n\\n---------- Forwarded message ----------\\nFrom: ' + safe(function () { return m.sender(); }, '') +
+  '\\nDate: ' + (when ? safe(function () { return when.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }); }, String(when)) : '') +
+  '\\nSubject: ' + safe(function () { return m.subject(); }, '') +
+  '\\nTo: ' + recips(m.toRecipients).join(', ') + '\\n\\n';
+var subj = String(safe(function () { return m.subject(); }, ''));
+if (!/^\\s*(fwd?|fw)\\s*:/i.test(subj)) subj = 'Fwd: ' + subj;
+return { subject: subj, sender: args.from ? senderWithName(args.from) : ownSenderFor(g), attachments: safe(function () { return m.mailAttachments.name(); }, []), forwarded: hdr + clip(String(safe(function () { return m.content(); }, '')), 100000) };`,
+        { message: a.message, from: a.from ?? null },
+      );
+      const g = await gateSend(
+        env,
+        ctx,
+        a.action ?? "draft",
+        rcpt,
+        preview(
+          {
+            from: pv.sender,
+            rcpt,
+            subject: pv.subject,
+            body: rich.text || "(forwarded message)",
+            attachments: [...(keep ? pv.attachments : []), ...files],
+          },
+          "Forward this email?",
+        ),
+        { message: a.message, sender: pv.sender, body: rich.text, keep, files },
+      );
+      if ("result" in g) return g.result;
+      // Mail's own forward window already carries the attachments; copies are only
+      // needed when the email is rebuilt (sent/saved here, or an open window with a note).
+      const staged =
+        keep && (g.action !== "open" || a.body) ? await stageAttachments(a.message) : { files: [], dir: null };
+      if (g.action !== "open")
+        return composeAndFinish(
+          {
+            subject: pv.subject,
+            rich: { text: rich.text + pv.forwarded, runs: rich.runs },
+            sender: pv.sender,
+            rcpt,
+            attachments: [...staged.files, ...files],
+            tempDir: staged.dir,
+          },
+          g.action,
+          t0,
+          { note: g.note, data: { forwarded: a.message } },
+        );
+      const id = (
+          await jxa<{ id: number }>(
+            `
+var f = Mail.forward(getMsg(args.message).m, { openingWindow: true });
+delay(1);
+if (args.rebuild) { f.content = args.body + args.forwarded; attachFiles(f, args.staged); }
+if (args.sender) f.sender = args.sender;
+addRecipients(f, args.rcpt);
+attachFiles(f, args.attachments);
+return { id: f.id() };`,
+            {
+              message: a.message,
+              rcpt,
+              body: rich.text,
+              forwarded: pv.forwarded,
+              rebuild: !!a.body || !keep,
+              staged: a.body ? staged.files : [],
+              sender: pv.sender,
+              attachments: files,
+            },
+          )
+        ).id;
+      return complete(id, g.action, t0, rich, rcpt, {
+        note: g.note,
+        data: { forwarded: a.message },
+      });
+    },
+  });
+
 }
