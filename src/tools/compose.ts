@@ -828,4 +828,167 @@ return { id: f.id() };`,
     },
   });
 
+  defineTool(env, {
+    name: "list_outgoing_messages",
+    title: "Open compose windows",
+    description:
+      "Compose windows open in Mail right now (messages the user is writing) with outgoing_id, subject, sender, recipients.",
+    capability: "read",
+    input: z.object({}),
+    handler: async () => ({
+      data: await jxa(
+        `return { outgoing: safe(function () { return Mail.outgoingMessages(); }, []).filter(function (om) {
+  return safe(function () { return om.visible(); }, false) && senderPermitted(safe(function () { return om.sender(); }, ''));
+}).map(outgoingInfo) };`,
+      ),
+    }),
+  });
+
+  defineTool(env, {
+    name: "update_outgoing_message",
+    title: "Edit / save / send an open compose window",
+    description: `Change a message open in a compose window (list_outgoing_messages): subject, body, recipients, sender, attachments; then keep it open, save it as a draft, close it${canSend ? ", or send it" : ""}.${sendNote}`,
+    capability: "compose",
+    input: z.object({
+      outgoing_id: z
+        .number()
+        .int()
+        .describe("outgoing_id from list_outgoing_messages"),
+      subject: z.string().max(998).optional(),
+      body: z
+        .string()
+        .max(500_000)
+        .optional()
+        .describe(
+          "Replaces the whole body (for replies also the quoted original; attachments in the body are removed too, so add them again with add_attachments)",
+        ),
+      format: formatArg,
+      to: addressList.describe("Replaces the To list"),
+      cc: addressList.describe("Replaces the Cc list"),
+      bcc: addressList.describe("Replaces the Bcc list"),
+      from: z.string().max(320).optional(),
+      add_attachments: fileList,
+      then: z
+        .enum(
+          (canSend
+            ? ["keep_open", "draft", "close", "send"]
+            : ["keep_open", "draft", "close"]) as [string, ...string[]],
+        )
+        .optional()
+        .describe(
+          "After editing: keep_open (default), draft (save to Drafts and close), close (discard)" +
+            (canSend ? ", send" : ""),
+        ),
+    }),
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: canSend,
+    },
+    handler: async (a, ctx) => {
+      const t0 = Date.now();
+      const then = a.then ?? "keep_open";
+      const files = (a.add_attachments ?? []).map((p) =>
+        checkAttachment(env.policy.cfg, p),
+      );
+      const rich = a.body !== undefined ? prepareBody(a.body, a.format) : null;
+      const replace = {
+        to: a.to !== undefined,
+        cc: a.cc !== undefined,
+        bcc: a.bcc !== undefined,
+      };
+      const newR = recipients(a);
+      const cur = await jxa<{
+        subject: string;
+        from: string;
+        to: string[];
+        cc: string[];
+        bcc: string[];
+      }>(
+        `checkSender(args.from); return outgoingInfo(outgoingById(args.id));`,
+        { id: a.outgoing_id, from: a.from ?? null },
+      );
+      const toR = (l: string[]) =>
+        l.map(realAddress).filter(Boolean).map((address) => ({ address }));
+      const finalR: Rcpt = {
+        to: replace.to ? newR.to : toR(cur.to),
+        cc: replace.cc ? newR.cc : toR(cur.cc),
+        bcc: replace.bcc ? newR.bcc : toR(cur.bcc),
+      };
+      let action: Action | "keep_open" | "close" = then as any;
+      let note: string | undefined;
+      if (then === "send") {
+        const g = await gateSend(
+          env,
+          ctx,
+          "send",
+          finalR,
+          preview({
+            from: a.from ?? cur.from,
+            rcpt: finalR,
+            subject: a.subject ?? cur.subject,
+            body:
+              rich?.text ?? "(body as currently written in the compose window)",
+            attachments: files,
+          }),
+          {
+            id: a.outgoing_id,
+            from: a.from,
+            subject: a.subject ?? cur.subject,
+            body: rich?.text,
+            files,
+          },
+        );
+        if ("result" in g) return g.result;
+        action = g.action;
+        note = g.note;
+      }
+      await jxa(
+        `
+var om = outgoingById(args.id);
+if (args.subject !== null) om.subject = args.subject;
+if (args.body !== null) om.content = args.body;
+if (args.from) om.sender = senderWithName(args.from);
+['to', 'cc', 'bcc'].forEach(function (k) { if (args.replace[k]) { clearRecipients(om, k); var one = {}; one[k] = args.rcpt[k]; addRecipients(om, one); } });
+attachFiles(om, args.attachments);
+return true;`,
+        {
+          id: a.outgoing_id,
+          subject: a.subject ?? null,
+          body: rich?.text ?? null,
+          from: a.from ?? null,
+          replace,
+          rcpt: newR,
+          attachments: files,
+        },
+      );
+      if (action === "send" || action === "draft")
+        return complete(
+          a.outgoing_id,
+          action,
+          t0,
+          rich ?? { text: "", runs: [] },
+          finalR,
+          { note },
+        );
+      const styleNote = rich
+        ? await applyStyles(a.outgoing_id, rich)
+        : undefined;
+      const res =
+        action === "close"
+          ? await jxa(
+              `var om = outgoingById(args.id); Mail.close(om, { saving: 'no' }); delay(0.5);
+return { outgoing_id: args.id, status: safe(function () { return Mail.outgoingMessages.id(); }, []).indexOf(args.id) >= 0 ? 'close_failed' : 'closed' };`,
+              { id: a.outgoing_id },
+            )
+          : {
+              ...(await jxa(`return outgoingInfo(outgoingById(args.id));`, {
+                id: a.outgoing_id,
+              })),
+              status: "updated",
+            };
+      return { data: res, note: styleNote, audit: { then: action } };
+    },
+  });
+
 }
