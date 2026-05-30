@@ -991,4 +991,105 @@ return { outgoing_id: args.id, status: safe(function () { return Mail.outgoingMe
     },
   });
 
+  defineTool(env, {
+    name: "send_draft",
+    title: canSend ? "Send or reopen a saved draft" : "Reopen a saved draft",
+    description: `Rebuild a message from the Drafts mailbox (recipients, subject, text, attachments) and ${canSend ? "send it (the user confirms in a popup), or" : ""} open it in a compose window; the old draft is removed. Rich formatting of the draft is not kept.`,
+    capability: "compose",
+    input: z.object({
+      message: messageRef.describe(
+        "The draft (from list_messages mailbox=drafts)",
+      ),
+      action: z
+        .enum((canSend ? ["send", "open"] : ["open"]) as [string, ...string[]])
+        .optional()
+        .describe(canSend ? "send (default) or open" : "open"),
+      keep_draft: z
+        .boolean()
+        .optional()
+        .describe("Keep the original draft (default false)"),
+    }),
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: canSend,
+    },
+    handler: async (a, ctx) => {
+      const t0 = Date.now();
+      const d = await jxa<{
+        subject: string;
+        sender: string;
+        content: string;
+        rcpt: Rcpt;
+        attachments: string[];
+      }>(
+        `
+var m = getMsg(args.message).m;
+return { subject: safe(function () { return m.subject(); }, ''), sender: safe(function () { return m.sender(); }, ''), content: String(safe(function () { return m.content(); }, '')), rcpt: { to: recipObjs(m.toRecipients), cc: recipObjs(m.ccRecipients), bcc: recipObjs(m.bccRecipients) }, attachments: safe(function () { return m.mailAttachments.name(); }, []) };`,
+        { message: a.message },
+      );
+      const requested = (a.action ?? (canSend ? "send" : "open")) as Action;
+      const g = await gateSend(
+        env,
+        ctx,
+        requested,
+        d.rcpt,
+        preview(
+          {
+            from: d.sender,
+            rcpt: d.rcpt,
+            subject: d.subject,
+            body: d.content,
+            attachments: d.attachments,
+          },
+          "Send this draft?",
+        ),
+        {
+          message: a.message,
+          subject: d.subject,
+          body: d.content,
+          att: d.attachments,
+        },
+      );
+      if ("result" in g) return g.result;
+      // Without popups the send became "draft": the draft already exists, so just leave it.
+      if (g.action === "draft")
+        return {
+          data: { status: "kept_in_drafts", draft: a.message },
+          note: g.note,
+        };
+      const staged = await stageAttachments(a.message);
+      const sender = d.sender
+        ? parseAddress(d.sender.includes("<") ? d.sender : `<${d.sender}>`)
+            .address
+        : null;
+      const from = await jxa<string | null>(
+        `checkSender(args.sender); return senderWithName(args.sender);`,
+        { sender },
+      );
+      const out = await composeAndFinish(
+        {
+          subject: d.subject,
+          rich: { text: d.content.replace(/^\n/, ""), runs: [] },
+          sender: from,
+          rcpt: d.rcpt,
+          attachments: staged.files,
+          tempDir: staged.dir,
+        },
+        g.action,
+        t0,
+      );
+      if (
+        !a.keep_draft &&
+        (out.data.status === "sent" ||
+          out.data.status === "open_in_compose_window")
+      ) {
+        await jxa(`Mail.delete(getMsg(args.message).m); return true;`, {
+          message: a.message,
+        }).catch(() => undefined);
+        out.data.draft_removed = true;
+      }
+      return out;
+    },
+  });
 }
