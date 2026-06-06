@@ -829,6 +829,70 @@ return { id: f.id() };`,
   });
 
   defineTool(env, {
+    name: "redirect_message",
+    title: "Redirect a message",
+    description: `Redirect a message unchanged to someone else, so it appears to come from the original sender (Message › Redirect). Mail can only do this with a compose window, so a window appears briefly.${sendNote}`,
+    capability: "compose",
+    input: z.object({
+      message: messageRef,
+      to: z.array(z.string().max(320)).min(1).max(200).describe("Recipients"),
+      cc: addressList,
+      bcc: addressList,
+      action: z
+        .enum((canSend ? ["open", "send"] : ["open"]) as [string, ...string[]])
+        .optional()
+        .describe(
+          canSend
+            ? "open (default) or send"
+            : "open (sending is disabled on this server)",
+        ),
+    }),
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: canSend,
+    },
+    handler: async (a, ctx) => {
+      const t0 = Date.now();
+      const rcpt = recipients(a);
+      const subject = await jxa<string>(
+        `return safe(function () { return getMsg(args.message).m.subject(); }, '');`,
+        { message: a.message },
+      );
+      const g = await gateSend(
+        env,
+        ctx,
+        (a.action ?? "open") as Action,
+        rcpt,
+        preview(
+          { rcpt, subject, body: "(the original message, unchanged)" },
+          "Redirect this email?",
+        ),
+        {
+          message: a.message,
+        },
+      );
+      if ("result" in g) return g.result;
+      const created = await jxa<{ id: number }>(
+        `var rd = Mail.redirect(getMsg(args.message).m, { openingWindow: true }); delay(1); addRecipients(rd, args.rcpt); return { id: rd.id() };`,
+        { message: a.message, rcpt },
+      );
+      const action: Action = g.action === "draft" ? "open" : g.action;
+      const note = g.note
+        ? "Not sent: this MCP client can't show the confirmation popup required before sending; the redirect is open in Mail for the user to send."
+        : undefined;
+      return complete(
+        created.id,
+        action,
+        t0,
+        { text: "", runs: [] },
+        rcpt,
+        { note, data: { redirected: a.message } },
+      );
+    },
+  });
+
+  defineTool(env, {
     name: "list_outgoing_messages",
     title: "Open compose windows",
     description:
