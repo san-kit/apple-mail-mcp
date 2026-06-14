@@ -159,6 +159,57 @@ return out;`,
   });
 
   defineTool(env, {
+    name: "empty_mailbox",
+    title: "Empty mailbox",
+    description:
+      "Move every message of a mailbox (e.g. Junk or a folder) to Trash. Messages already in Trash can't be erased by script (Mail doesn't offer it). The user confirms in a popup.",
+    capability: "delete",
+    input: z.object({ account: accountArg, mailbox: mailboxArg }),
+    handler: async (a, ctx) => {
+      const args = { account: a.account ?? null, mailbox: a.mailbox };
+      const info = await jxa<{
+        targets: Array<{ account: string | null; mailbox: string; total: number; trash: boolean }>;
+      }>(
+        `
+var targets = concreteMailboxes(resolveMailbox(args.account, args.mailbox)), out = [];
+function isTrash(t) {
+  if (t.account) { var tr = specialMailbox('trash', Mail.accounts.byName(t.account)); return !!tr && tr.path === t.path; }
+  return /^(Deleted Messages|Trash)$/i.test(t.path);
+}
+for (var i = 0; i < targets.length; i++) out.push({ account: targets[i].account, mailbox: targets[i].path, total: mailboxCounts(targets[i].mb).total, trash: isTrash(targets[i]) });
+return { targets: out };`,
+        args,
+      );
+      if (info.targets.some((t) => t.trash))
+        throw new Error(
+          "Mail can't erase messages already in Trash by script. The user can choose Mailbox › Erase Deleted Items in Mail, or set the account's empty_trash_frequency (update_account).",
+        );
+      const total = info.targets.reduce((n, t) => n + t.total, 0);
+      const where = info.targets.map((t) => `${t.account ?? "On My Mac"} › ${t.mailbox}`).join(", ");
+      const gate = await confirmGate(env, ctx, "delete", "confirm_empty", `Move all ${total} messages in ${where} to Trash?`);
+      if (gate.status === "ask") return gate.result;
+      if (gate.status === "declined") return { data: { status: "cancelled_by_user" } };
+      if (gate.status === "unsupported")
+        throw new Error(
+          "This needs a confirmation popup, but this MCP client can't show one. Set APPLE_MAIL_CONFIRM without 'delete' to allow it.",
+        );
+      const results = await jxa<any[]>(
+        `
+var targets = concreteMailboxes(resolveMailbox(args.account, args.mailbox)), out = [];
+for (var i = 0; i < targets.length; i++) {
+  var t = targets[i], v = visibleSpec(t.mb, null), moved = 0;
+  for (var j = 0; j < v.ids.length; j++) { if (!v.mask[j]) continue; try { Mail.delete(t.mb.messages.byId(v.ids[j])); moved++; } catch (e) {} }
+  out.push({ account: t.account, mailbox: t.path, moved_to_trash: moved, remaining: safe(function () { return t.mb.messages.length; }, 0) });
+}
+return out;`,
+        args,
+        { timeoutMs: 600_000 },
+      );
+      return { data: { results }, audit: { mailboxes: where, messages: total } };
+    },
+  });
+
+  defineTool(env, {
     name: "import_mailbox",
     title: "Import mailbox",
     description:

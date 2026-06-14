@@ -343,4 +343,50 @@ return transfer(args.refs, function (g) {
       }),
   });
 
+  defineTool(env, {
+    name: "delete_messages",
+    title: "Delete messages",
+    description: `Move messages to their account's Trash. Messages already in Trash are left alone (Mail can't erase them by script). The user confirms in a popup.${bulkNote}`,
+    capability: "delete",
+    input: z.object(targetShape),
+    handler: async (a, ctx) =>
+      bulk(env, ctx, a, {
+        action: "move to Trash",
+        kind: "delete",
+        popup: (t) => `Move ${t.total} message(s) to Trash?`,
+        run: (t) =>
+          jxa(
+            `
+var res = { moved_to_trash: 0, already_in_trash: 0, errors: [] }, trashOf = {}, mids = {}, gone = {};
+function inTrash(g) {
+  if (!g.account) return /^(Deleted Messages|Trash)$/i.test(g.mailbox);
+  if (!(g.account in trashOf)) { var t = specialMailbox('trash', Mail.accounts.byName(g.account)); trashOf[g.account] = t ? t.path : null; }
+  return trashOf[g.account] === g.mailbox;
+}
+var doneRefs = {};
+for (var i = 0; i < args.refs.length; i++) {
+  // The same Gmail email passed twice (e.g. INBOX and All Mail, same id): handled once.
+  var rk = (args.refs[i].account || '') + '\u0000' + args.refs[i].id;
+  if (doneRefs[rk]) { res.moved_to_trash++; continue; }
+  try {
+    var g = getMsg(args.refs[i]);
+    if (inTrash(g)) { res.already_in_trash++; continue; }
+    var mid = safe(function () { return g.m.messageId(); }), gid = g.m.id();
+    if (g.account && (gone[g.account] || []).indexOf(gid) >= 0) { res.moved_to_trash++; continue; } // same Gmail message via another label
+    Mail.delete(g.m); res.moved_to_trash++; doneRefs[rk] = 1;
+    if (g.account) (gone[g.account] = gone[g.account] || []).push(gid);
+    if (mid && g.account) (mids[g.account] = mids[g.account] || []).push(mid);
+  } catch (e) { res.errors.push({ message: args.refs[i], error: e.message }); }
+}
+// Gmail: also remove other server copies of the same emails (labels, old draft versions).
+var extra = 0;
+for (var an in mids) extra += removeOtherCopies(an, mids[an], gone[an]);
+if (extra) res.other_copies_removed = extra;
+if (res.already_in_trash) res.note = 'Messages already in Trash were not erased; empty_mailbox on the Trash mailbox can erase them.';
+return res;`,
+            { refs: t.refs },
+            { timeoutMs: 600_000 },
+          ),
+      }),
+  });
 }
