@@ -405,3 +405,62 @@ Which tools the AI sees depends on your [permissions](#apple_mail_permissions). 
 | `create_mailbox`   | Creates a folder, including nested ones (`Clients/Acme`).                                                 | organize |
 | `rename_mailbox`   | Renames a folder.                                                                                         | organize |
 | `show_in_mail`     | Brings Mail to the front showing a folder, or opens specific messages in their own windows.               | organize |
+
+### Writing and sending
+
+All writing tools accept **Markdown**: `# headings`, `**bold**`, `*italic*`, lists, quotes, `` `code` ``. It's turned into formatted text in the email. Pass `format: "plain"` to keep text as is.
+
+Each writing tool takes an `action`:
+
+- `draft` (default) saves the email to Drafts;
+- `send` sends it, after your confirmation (needs `send`);
+- `open` leaves it in a Mail window for you to edit.
+
+| Tool                      | What it does                                                                                                                    | Needs |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `compose_message`         | Writes a new email: recipients, subject, body, attachments, sender address, signature.                                          | draft |
+| `reply_message`           | Replies or replies-all, with your text on top and the original quoted below. Replies from the address the original was sent to. | draft |
+| `forward_message`         | Forwards with the original attachments and an optional note.                                                                    | draft |
+| `redirect_message`        | Redirects a message unchanged, so it still appears to come from the original sender. Mail does this only with a visible window. | draft |
+| `send_draft`              | Sends a saved draft (with `send`), or reopens it in a compose window.                                                           | draft |
+| `list_outgoing_messages`  | Compose windows currently open in Mail.                                                                                         | read  |
+| `update_outgoing_message` | Edits an open compose window, then keeps it open, saves it, closes it, or sends it.                                             | draft |
+
+### Deleting
+
+| Tool              | What it does                                                                         | Needs  |
+| ----------------- | ------------------------------------------------------------------------------------ | ------ |
+| `delete_messages` | Moves messages to Trash.                                                             | delete |
+| `empty_mailbox`   | Moves every message in a folder (or Junk) to Trash. Mail can't erase Trash by script. | delete |
+
+## Confirmation popups
+
+Before a confirmed action, the server asks your AI app to show a popup. It uses MCP's _elicitation_ feature, so the popup appears in the AI app, not in Mail. For a send, it shows:
+
+- the sender, recipients, subject and attachments;
+- the start of the text.
+
+Nothing happens until you click **Yes**. If you decline, the AI is told not to retry.
+
+Your answer only counts for exactly what you saw, and only once. The server signs the request with a key that changes every time it starts, and the signature includes a fingerprint of the content. A changed email, or an answer older than 15 minutes, is rejected. A reused answer gets a new popup instead of a second send.
+
+**App support** (December 2026). Popups need an AI app that supports MCP *elicitation*:
+
+| Shows popups | Doesn't | Not confirmed |
+| --- | --- | --- |
+| OpenCode, Claude Code, Cursor / Grok Build, VS Code (GitHub Copilot), Codex CLI and the ChatGPT desktop app (same engine), Goose, Kiro | Zed, Gemini CLI, Cline | Claude Desktop (local servers), Devin Desktop / Windsurf, Amp (documented for remote servers only), Antigravity, Copilot CLI, Warp, JetBrains AI Assistant, and the other apps above |
+
+If your app can't show popups, a send is saved to Drafts instead, so you can send it from Mail yourself, and deletes are refused (see [`APPLE_MAIL_CONFIRM`](#apple_mail_confirm)). To find out what your app does, ask the AI to run `get_access_policy` and look at `client_supports_popups`.
+
+## Will Mail pop up on screen?
+
+| Action | What you see |
+| --- | --- |
+| Reading, searching, insights, organizing, deleting, exporting | Nothing |
+| Writing a plain-text email, reply or forward (draft or send) | **Mail's compose panel flashes for about a quarter of a second**, then nothing stays open |
+| Writing with Markdown formatting | The same, for about half a second (Mail applies the formatting while the panel is up) |
+| `action: "open"`, `show_in_mail`, `redirect_message` | Mail shows the window, on purpose |
+
+Mail shows a window whenever an email is created by automation; that's how Mail works. The server closes it as soon as the email is saved or sent, so nothing stays open. While the panel is up, Mail has keyboard focus for that moment.
+
+If even a brief flash is too much, leave writing off: `APPLE_MAIL_PERMISSIONS=organize`.
