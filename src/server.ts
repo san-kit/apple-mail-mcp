@@ -7,6 +7,7 @@ import { registerActionTools } from "./tools/actions.js";
 import { registerAttachmentTools } from "./tools/attachments.js";
 import { registerComposeTools } from "./tools/compose.js";
 import { registerExportTools } from "./tools/export.js";
+import { registerInsightTools } from "./tools/insights.js";
 import { registerMailboxTools } from "./tools/mailboxes.js";
 import { registerMessageTools } from "./tools/messages.js";
 import { ConfigError } from "./config.js";
@@ -42,6 +43,7 @@ export function buildServer(policy: Policy, audit: Audit, stateCodec: RequestSta
   // Registration order is the tools/list order (kept stable for client caching).
   registerAccountTools(env);
   registerMessageTools(env);
+  registerInsightTools(env);
   registerMailboxTools(env);
   registerActionTools(env);
   registerAttachmentTools(env);
