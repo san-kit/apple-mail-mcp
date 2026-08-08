@@ -87,6 +87,48 @@ export function registerMessageTools(env: Env) {
   const canOrganize = env.policy.can("organize");
 
   defineTool(env, {
+    name: "get_inbox_overview",
+    title: "Inbox overview",
+    description:
+      "One-call dashboard: per account inbox unread/total/flagged, mailboxes with unread mail, and the most recent inbox messages across all permitted accounts.",
+    capability: "read",
+    input: z.object({
+      account: accountArg,
+      recent: z
+        .number()
+        .int()
+        .min(0)
+        .max(50)
+        .optional()
+        .describe("How many recent messages to include (default 10)"),
+    }),
+    handler: async ({ account, recent }) => ({
+      data: await jxa(
+        `
+var names = args.account ? [findAccount(args.account).name()] : allowedAccountNames(), accts = [], inboxes = [];
+for (var i = 0; i < names.length; i++) {
+  var a = Mail.accounts.byName(names[i]), ib = specialMailbox('inbox', a), o = { account: names[i] };
+  if (ib && mailboxPermitted(names[i], ib.path)) {
+    inboxes.push(ib);
+    o.inbox = ib.path;
+    var cnt = mailboxCounts(ib.mb);
+    o.inbox_total = cnt.total;
+    o.inbox_unread = cnt.unread;
+    o.inbox_flagged = cnt.flagged !== undefined ? cnt.flagged : safe(function () { return ib.mb.messages.whose({ flaggedStatus: true }).id().length; }, 0);
+  }
+  var paths = scopePaths(a), unreadBoxes = [];
+  for (var j = 0; j < paths.length; j++) { var n = addressScoped() ? mailboxCounts(a.mailboxes.byName(paths[j])).unread : safe(function () { return a.mailboxes.byName(paths[j]).unreadCount(); }, 0); if (n) unreadBoxes.push({ mailbox: paths[j], unread: n }); }
+  o.mailboxes_with_unread = unreadBoxes;
+  accts.push(o);
+}
+var recent = args.recent ? pageOf(collect(inboxes, {}), {}, 0, args.recent, {}).messages : [];
+return { accounts: accts, total_unread_in_inboxes: accts.reduce(function (n, x) { return n + (x.inbox_unread || 0); }, 0), recent: recent };`,
+        { account: account ?? null, recent: recent ?? 10 },
+      ),
+    }),
+  });
+
+  defineTool(env, {
     name: "list_messages",
     title: "List messages in a mailbox",
     description:
