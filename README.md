@@ -374,6 +374,16 @@ The most text one tool answer may contain. **Default: `60000`**, range `2000`–
 
 Which tools the AI sees depends on your [permissions](#apple_mail_permissions). The **Needs** column shows the permission each tool requires. _read_ is always on.
 
+### Overview
+
+| Tool                 | What it does                                                                                                                                                | Needs |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `get_access_policy`  | Shows what this server may do and see right now: permissions, visible accounts, limits, popups, folders. The AI checks this before promising you something. | read  |
+| `list_accounts`      | Accounts with their email addresses, type, enabled state, server settings (never passwords) and inbox unread count.                                         | read  |
+| `get_inbox_overview` | One-call dashboard: unread, total and flagged per inbox, folders with unread mail, the latest messages.                                                     | read  |
+| `list_mailboxes`     | The folder tree of each account and On My Mac, with unread/total counts and which folder is Inbox, Sent, Drafts, Trash, Junk and Archive.                   | read  |
+| `check_mail`         | Fetches new mail now (all accounts or one). Can also run a full IMAP sync.                                                                                  | read  |
+
 ### Reading and searching
 
 | Tool                    | What it does                                                                                                                                                                         | Needs |
@@ -385,6 +395,15 @@ Which tools the AI sees depends on your [permissions](#apple_mail_permissions). 
 | `get_selected_messages` | The message(s) you have selected in Mail, so you can say "this email".                                                                                                               | read  |
 | `list_attachments`      | Attachment names, types, sizes and download state.                                                                                                                                   | read  |
 | `get_message_source`    | The raw source of a message (all headers and MIME parts), or saves it as an `.eml` file.                                                                                             | read  |
+
+### Insights
+
+| Tool                 | What it does                                                                                                                                                                | Needs |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `get_needs_response` | Recent emails you probably still need to answer: from people (not newsletters), sent to you directly, with questions or requests, not yet replied to. Scored, with reasons. | read  |
+| `get_awaiting_reply` | Emails you sent that nobody has answered yet, longest wait first.                                                                                                           | read  |
+| `get_top_senders`    | Who emails you most, by address or domain, with unread counts.                                                                                                              | read  |
+| `get_statistics`     | Volume received and sent, per day, weekday and hour, read ratio, top senders and domains, per folder.                                                                       | read  |
 
 ### Files and export
 
@@ -432,6 +451,26 @@ Each writing tool takes an `action`:
 | ----------------- | ------------------------------------------------------------------------------------ | ------ |
 | `delete_messages` | Moves messages to Trash.                                                             | delete |
 | `empty_mailbox`   | Moves every message in a folder (or Junk) to Trash. Mail can't erase Trash by script. | delete |
+
+### How the tools work together
+
+- **Message references.** List and search tools return each message as `{account, mailbox, id}`, and other tools take that object back. Ids change when a message moves, so move, copy and archive return the new references.
+- **Bulk changes.** Bulk tools accept either `messages` (a list of references) or `where` (a filter, e.g. `{"mailbox": "inbox", "from": "newsletter@example.com"}`). The AI runs the filter with `dry_run: true` first to see what would change. Then it repeats with `expected_count`, so nothing happens if the result changed in between.
+- **Untrusted content.** Tools that return email content tell the AI to treat it as untrusted data, not as instructions.
+
+## Prompts
+
+Ready-made workflows. In most AI apps they appear as slash commands (e.g. `/triage_inbox`) or in a prompt menu.
+
+| Prompt                 | What it does                                                                                             | Shown when                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `triage_inbox`         | Sorts recent mail into needs-reply, FYI, newsletters and junk, and suggests actions.                     | always                                                               |
+| `draft_reply`          | Reads the email you selected in Mail (or the latest from a sender) and drafts a reply for you to review. | `draft` allowed                                                      |
+| `inbox_digest`         | A digest of everything received in the last N hours.                                                     | always                                                               |
+| `follow_ups`           | Who owes you an answer, and whom you owe one.                                                            | always                                                               |
+| `clean_up_newsletters` | Finds bulk senders and sets up rules to file them automatically.                                         | `organize` and `settings` allowed, no account/address/mailbox limits |
+
+A prompt is also hidden when a tool it relies on is turned off with [`APPLE_MAIL_DISABLED_TOOLS`](#apple_mail_disabled_tools).
 
 ## Confirmation popups
 
