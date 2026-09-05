@@ -290,4 +290,202 @@ return out;`,
     },
   });
 
+  defineTool(env, {
+    name: "create_rule",
+    title: "Create a Mail rule",
+    description:
+      "Create a rule Mail applies to incoming messages (e.g. file newsletters, flag mail from the boss). Conditions combine with match=all|any. Rules apply to every account.",
+    capability: "settings",
+    global: true,
+    input: z.object({
+      name: z.string().min(1).max(200),
+      conditions: z.array(condition).min(1).max(50),
+      match: z
+        .enum(["all", "any"])
+        .optional()
+        .describe("Require all conditions (default) or any"),
+      enabled: z.boolean().optional().describe("Default true"),
+      ...ruleActions,
+    }),
+    handler: async (a, ctx) => {
+      checkRuleActions(env, a);
+      const gate = await confirmGate(
+        env,
+        ctx,
+        "settings",
+        "confirm_rule",
+        `Create the Mail rule "${a.name}"?\n${ruleSummary({ ...a, enabled: a.enabled ?? true })}`,
+        { tool: "create_rule", args: a },
+      );
+      if (gate.status === "ask") return gate.result;
+      if (gate.status === "declined")
+        return { data: { status: "cancelled_by_user" } };
+      if (gate.status === "unsupported")
+        throw new Error(
+          "This needs a confirmation popup, which this MCP client can't show (APPLE_MAIL_CONFIRM includes settings).",
+        );
+      const data = await jxa(
+        `${APPLY}
+if (Mail.rules.name().indexOf(args.a.name) >= 0) fail('A rule named "' + args.a.name + '" already exists; use update_rule.');
+// Resolve move/copy targets first, so a wrong folder can't leave a half-made rule behind.
+if (args.a.move_to) assertPermitted(resolveMailbox(args.a.move_to.account, args.a.move_to.mailbox));
+if (args.a.copy_to) assertPermitted(resolveMailbox(args.a.copy_to.account, args.a.copy_to.mailbox));
+Mail.rules.push(Mail.Rule({ name: args.a.name, enabled: false }));
+var r = findRule(args.a.name);
+try { applyRule(r, args.a); } catch (e) { try { Mail.delete(r); } catch (e2) {} throw e; }
+return { created: args.a.name, enabled: r.enabled(), conditions: r.ruleConditions.length };`,
+        {
+          a: {
+            ...a,
+            conditions: toMailConditions(a.conditions),
+            match: a.match ?? "all",
+            enabled: a.enabled ?? true,
+          },
+        },
+      );
+      return { data, audit: { rule: a.name, summary: ruleShort(a) } };
+    },
+  });
+
+  defineTool(env, {
+    name: "update_rule",
+    title: "Change a Mail rule",
+    description:
+      "Enable/disable, rename, or change the conditions (replaces all of them) and actions of a rule. Only pass what should change.",
+    capability: "settings",
+    global: true,
+    input: z.object({
+      name: z.string().describe("Current rule name"),
+      new_name: z.string().min(1).max(200).optional(),
+      enabled: z.boolean().optional(),
+      match: z.enum(["all", "any"]).optional(),
+      conditions: z
+        .array(condition)
+        .min(1)
+        .max(50)
+        .optional()
+        .describe("Replaces all existing conditions"),
+      ...ruleActions,
+    }),
+    handler: async (a, ctx) => {
+      checkRuleActions(env, a);
+      const gate = await confirmGate(
+        env,
+        ctx,
+        "settings",
+        "confirm_rule",
+        `Change the Mail rule "${a.name}"?\n${ruleSummary(a) || "(no changes)"}`,
+        { tool: "update_rule", args: a },
+      );
+      if (gate.status === "ask") return gate.result;
+      if (gate.status === "declined")
+        return { data: { status: "cancelled_by_user" } };
+      if (gate.status === "unsupported")
+        throw new Error(
+          "This needs a confirmation popup, which this MCP client can't show (APPLE_MAIL_CONFIRM includes settings).",
+        );
+      const args = { ...a, conditions: toMailConditions(a.conditions) };
+      if (a.new_name && a.new_name !== a.name) {
+        const taken = await jxa<boolean>(
+          `return Mail.rules.name().indexOf(args.n) >= 0;`,
+          { n: a.new_name },
+        );
+        if (taken)
+          throw new Error(
+            `A rule named "${a.new_name}" already exists; pick another name.`,
+          );
+      }
+      if (!args.conditions) {
+        const data = await jxa(
+          `${APPLY}
+var r = findRule(args.a.name);
+applyRule(r, args.a);
+if (args.a.new_name) r.name = args.a.new_name;
+return { updated: r.name(), enabled: r.enabled(), conditions: r.ruleConditions.length };`,
+          { a: args },
+        );
+        return { data, audit: { rule: a.name, summary: ruleShort(a) } };
+      }
+      // Replacing conditions: Mail can't delete conditions safely, so build a new rule
+      // at the same position, copy the old rule's actions, then delete the old one.
+      const info = await jxa<{ index: number; name: string }>(
+        `${APPLY}
+var names = Mail.rules.name(), r = findRule(args.name), nm = r.name();
+return { index: names.indexOf(nm) + 1, name: nm };`,
+        { name: a.name },
+      );
+      const tmp = `${info.name} (updating ${Date.now()})`;
+      await applescript(
+        `on run argv
+  tell application "Mail" to make new rule at before rule ((item 1 of argv) as integer) with properties {name:(item 2 of argv), enabled:false}
+end run`,
+        [String(info.index), tmp],
+      );
+      const data = await jxa(
+        `${APPLY}
+var old = findRule(args.old), nw = findRule(args.tmp);
+var mvm = safe(function () { return old.moveMessage(); }); if (mvm) nw.moveMessage = mvm;
+var cpm = safe(function () { return old.copyMessage(); }); if (cpm) nw.copyMessage = cpm;
+var scr = safe(function () { return old.runScript(); }); if (scr) { try { nw.runScript = scr; } catch (e) {} }
+['allConditionsMustBeMet', 'colorMessage', 'highlightTextUsingColor', 'deleteMessage', 'forwardText', 'forwardMessage', 'markFlagIndex', 'markFlagged', 'markRead', 'playSound', 'redirectMessage', 'replyText', 'stopEvaluatingRules', 'shouldCopyMessage', 'shouldMoveMessage'].forEach(function (p) {
+  var v = safe(function () { return old[p](); });
+  if (v !== null) { try { nw[p] = v; } catch (e) {} }
+});
+var wasEnabled = old.enabled(), a = args.a, en = a.enabled;
+delete a.enabled;
+applyRule(nw, a);
+Mail.delete(old);
+delay(0.3);
+nw = findRule(args.tmp);
+nw.name = a.new_name || args.old;
+nw.enabled = en !== undefined && en !== null ? en : wasEnabled;
+return { updated: nw.name(), enabled: nw.enabled(), conditions: nw.ruleConditions.length, position: args.index, note: 'Rule rebuilt with the new conditions (same position).' };`,
+        { a: args, old: info.name, tmp, index: info.index },
+      );
+      return {
+        data,
+        audit: { rule: a.name, summary: ruleShort(a), rebuilt: true },
+      };
+    },
+  });
+
+  defineTool(env, {
+    name: "delete_rule",
+    title: "Delete a Mail rule",
+    description:
+      "Delete a rule permanently (to pause it, use update_rule enabled=false). The user confirms in a popup.",
+    capability: "settings",
+    also: ["delete"],
+    global: true,
+    input: z.object({ name: z.string() }),
+    handler: async ({ name }, ctx) => {
+      const gate = await confirmGate(
+        env,
+        ctx,
+        "delete",
+        "confirm_delete_rule",
+        `Delete the Mail rule "${name}"?`,
+      );
+      if (gate.status === "ask") return gate.result;
+      if (gate.status === "declined")
+        return { data: { status: "cancelled_by_user" } };
+      if (gate.status === "unsupported")
+        throw new Error(
+          "Deleting needs a confirmation popup, which this MCP client can't show.",
+        );
+      const data = await jxa<{ deleted: boolean }>(
+        `${APPLY}
+var r = findRule(args.name), n = r.name();
+function count() { return Mail.rules.name().filter(function (x) { return x === n; }).length; }
+var before = count();
+Mail.delete(r);
+delay(0.5);
+var after = count(), out = { deleted: after < before, name: n };
+if (after > 0) out.note = after + ' other rule(s) named "' + n + '" still exist.';
+return out;`,
+        { name },
+      );
+      return { data, audit: { rule: name } };
+    },
+  });
 }
