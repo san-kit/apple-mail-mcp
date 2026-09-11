@@ -12,6 +12,7 @@ import { registerInsightTools } from "./tools/insights.js";
 import { registerMailboxTools } from "./tools/mailboxes.js";
 import { registerMessageTools } from "./tools/messages.js";
 import { registerRuleTools } from "./tools/rules.js";
+import { registerSignatureTools } from "./tools/signatures.js";
 import { ConfigError } from "./config.js";
 import { type ConfirmState, type Env, KNOWN_TOOLS } from "./tools/util.js";
 
@@ -52,6 +53,7 @@ export function buildServer(policy: Policy, audit: Audit, stateCodec: RequestSta
   registerExportTools(env);
   registerComposeTools(env);
   registerRuleTools(env);
+  registerSignatureTools(env);
   registerPrompts(env);
   // Fail closed on typos: an unknown name in APPLE_MAIL_DISABLED_TOOLS would leave the tool enabled.
   const unknown = [...policy.cfg.disabledTools].filter((n) => !KNOWN_TOOLS.has(n));
