@@ -186,4 +186,195 @@ return { checked: names, synchronized: !!args.sync, inbox_unread: unread };`,
     }),
   });
 
+  defineTool(env, {
+    name: "update_account",
+    accountWide: true,
+    title: "Change account settings",
+    description:
+      "Change settings of a Mail account: enable/disable, sender full name, email addresses (aliases), include in Get Mail, Trash/Junk/Sent cleanup schedule, IMAP server storage, caching and compacting, POP server options, outgoing SMTP server. Only pass the fields to change.",
+    capability: "settings",
+    input: z.object({
+      account: z.string().describe("Account name, email or id"),
+      enabled: z.boolean().optional(),
+      full_name: z
+        .string()
+        .max(200)
+        .optional()
+        .describe("Name shown on sent mail"),
+      email_addresses: z
+        .array(z.string().max(320))
+        .max(50)
+        .optional()
+        .describe("All addresses of the account (first = default)"),
+      include_when_getting_new_mail: z.boolean().optional(),
+      move_deleted_messages_to_trash: z.boolean().optional(),
+      empty_trash_frequency: z
+        .number()
+        .int()
+        .optional()
+        .describe(
+          "Days before deleted messages are erased: 0 = never, -1 = on quit, 1, 7, 30",
+        ),
+      empty_junk_messages_frequency: z.number().int().optional(),
+      empty_sent_messages_frequency: z.number().int().optional(),
+      empty_trash_on_quit: z.boolean().optional(),
+      empty_junk_messages_on_quit: z.boolean().optional(),
+      empty_sent_messages_on_quit: z.boolean().optional(),
+      store_drafts_on_server: z.boolean().optional().describe("IMAP only"),
+      store_sent_messages_on_server: z
+        .boolean()
+        .optional()
+        .describe("IMAP only"),
+      store_junk_mail_on_server: z.boolean().optional().describe("IMAP only"),
+      store_deleted_messages_on_server: z
+        .boolean()
+        .optional()
+        .describe("IMAP only"),
+      message_caching: z
+        .enum([
+          "do not keep copies of any messages",
+          "only messages I have read",
+          "all messages but omit attachments",
+          "all messages and their attachments",
+        ])
+        .optional(),
+      compact_mailboxes_when_closing: z.boolean().optional().describe("IMAP only"),
+      big_message_warning_size: z
+        .number()
+        .int()
+        .min(-1)
+        .optional()
+        .describe("POP only: warn before downloading messages bigger than this many KB (-1 = never)"),
+      delayed_message_deletion_interval: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("POP only: days before downloaded messages are removed from the server (0 = right away)"),
+      delete_mail_on_server: z.boolean().optional().describe("POP only: remove messages from the server after downloading"),
+      delete_messages_when_moved_from_inbox: z.boolean().optional().describe("POP only"),
+      smtp_server: z
+        .string()
+        .optional()
+        .describe("SMTP server name from list_accounts.smtp_servers"),
+    }),
+    handler: async (a) => {
+      const { account, smtp_server, ...rest } = a as Record<string, any>;
+      // Reported back under the names the caller used (e.g. "delete_mail_on_server").
+      const changes: Array<{ name: string; prop: string; value: unknown }> = [];
+      for (const [k, v] of Object.entries(rest))
+        if (v !== undefined && ACCOUNT_FIELDS[k])
+          changes.push({ name: k, prop: ACCOUNT_FIELDS[k], value: v });
+      if (!changes.length && !smtp_server)
+        throw new Error("Pass at least one setting to change.");
+      const data = await jxa<{ account: string; updated: string[]; errors: Record<string, string> }>(
+        `
+var a = findAccount(args.account), done = [], errors = {};
+var type = safe(function () { return a.accountType(); }, ''), imap = type === 'imap' || type === 'iCloud';
+for (var i = 0; i < args.changes.length; i++) {
+  var c = args.changes[i];
+  if (args.imapOnly.indexOf(c.name) >= 0 && !imap) { errors[c.name] = 'Only IMAP and iCloud accounts have this setting (this account is ' + (type || 'another type') + ').'; continue; }
+  if (args.popOnly.indexOf(c.name) >= 0 && type !== 'pop') { errors[c.name] = 'Only POP accounts have this setting (this account is ' + (type || 'another type') + ').'; continue; }
+  try { a[c.prop] = c.value; done.push(c.name); } catch (e) { errors[c.name] = e.message; }
+}
+if (args.smtp) { try { a.deliveryAccount = Mail.smtpServers.byName(args.smtp); done.push('smtp_server'); } catch (e) { errors.smtp_server = e.message; } }
+return { account: a.name(), updated: done, errors: errors };`,
+        { account, changes, smtp: smtp_server ?? null, imapOnly: IMAP_ONLY, popOnly: POP_ONLY },
+      );
+      return {
+        data,
+        audit: { account: data.account, fields: data.updated, refused: Object.keys(data.errors).length ? Object.keys(data.errors) : undefined },
+      };
+    },
+  });
+
+  defineTool(env, {
+    name: "get_settings",
+    title: "Get Mail preferences",
+    description:
+      "Apple Mail's preferences: check interval, default message format, quoting, always Cc/Bcc myself, fonts, sounds, default signature, Mail version.",
+    capability: "read",
+    global: true,
+    input: z.object({}),
+    handler: async () => ({
+      data: await jxa(
+        `
+var o = { application_version: safe(function () { return Mail.applicationVersion(); }) };
+for (var k in args.map) o[k] = safe(function () { return Mail[args.map[k]](); });
+return o;`,
+        { map: SETTINGS },
+      ),
+    }),
+  });
+
+  defineTool(env, {
+    name: "update_settings",
+    title: "Change Mail preferences",
+    description:
+      "Change Apple Mail preferences (they apply to every account). Only pass the settings to change.",
+    capability: "settings",
+    global: true,
+    input: z.object({
+      always_bcc_myself: z.boolean().optional(),
+      always_cc_myself: z.boolean().optional(),
+      check_spelling_while_typing: z.boolean().optional(),
+      choose_signature_when_composing: z.boolean().optional(),
+      color_quoted_text: z.boolean().optional(),
+      default_message_format: z
+        .enum(["plain format", "rich format"])
+        .optional(),
+      download_html_attachments: z.boolean().optional(),
+      expand_group_addresses: z.boolean().optional(),
+      fetch_interval: z
+        .number()
+        .int()
+        .optional()
+        .describe("Minutes between checks; -1 = automatically, 0 = manually"),
+      fetches_automatically: z.boolean().optional(),
+      fixed_width_font: z.string().max(100).optional(),
+      fixed_width_font_size: z.number().min(6).max(72).optional(),
+      highlight_selected_conversation: z.boolean().optional(),
+      include_all_original_message_text: z.boolean().optional(),
+      level_one_quoting_color: quoting.optional(),
+      level_two_quoting_color: quoting.optional(),
+      level_three_quoting_color: quoting.optional(),
+      message_font: z.string().max(100).optional(),
+      message_font_size: z.number().min(6).max(72).optional(),
+      message_list_font: z.string().max(100).optional(),
+      message_list_font_size: z.number().min(6).max(72).optional(),
+      new_mail_sound: z
+        .string()
+        .max(100)
+        .optional()
+        .describe('Sound name, or "None"'),
+      quote_original_message: z.boolean().optional(),
+      same_reply_format: z.boolean().optional(),
+      selected_signature: z
+        .string()
+        .max(200)
+        .optional()
+        .describe("Default signature name"),
+      should_play_other_mail_sounds: z.boolean().optional(),
+      use_address_completion: z.boolean().optional(),
+      use_fixed_width_font: z.boolean().optional(),
+    }),
+    handler: async (a) => {
+      const changes: Array<{ name: string; prop: string; value: unknown }> = [];
+      for (const [k, v] of Object.entries(a as Record<string, unknown>))
+        if (v !== undefined && SETTINGS[k]) changes.push({ name: k, prop: SETTINGS[k], value: v });
+      if (!changes.length)
+        throw new Error("Pass at least one setting to change.");
+      const data = await jxa<{ updated: string[]; errors: Record<string, string> }>(
+        `
+var done = [], errors = {};
+for (var i = 0; i < args.changes.length; i++) { var c = args.changes[i]; try { Mail[c.prop] = c.value; done.push(c.name); } catch (e) { errors[c.name] = e.message; } }
+return { updated: done, errors: errors };`,
+        { changes },
+      );
+      return {
+        data,
+        audit: { fields: data.updated, refused: Object.keys(data.errors).length ? Object.keys(data.errors) : undefined },
+      };
+    },
+  });
 }
