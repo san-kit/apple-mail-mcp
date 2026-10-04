@@ -452,6 +452,33 @@ Each writing tool takes an `action`:
 | `delete_messages` | Moves messages to Trash.                                                             | delete |
 | `empty_mailbox`   | Moves every message in a folder (or Junk) to Trash. Mail can't erase Trash by script. | delete |
 
+### Rules
+
+| Tool          | What it does                                                                                                                                                              | Needs             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `list_rules`  | All Mail rules in order, with conditions and actions.                                                                                                                     | read              |
+| `create_rule` | Creates a rule, e.g. "file newsletters into Newsletters" or "flag mail from my boss". Rules that forward, redirect or reply need `send`; rules that delete need `delete`. | settings          |
+| `update_rule` | Enables, disables, renames, or changes a rule's conditions and actions.                                                                                                   | settings          |
+| `delete_rule` | Deletes a rule.                                                                                                                                                           | settings + delete |
+
+### Signatures, preferences and accounts
+
+| Tool               | What it does                                                                                                                        | Needs             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `list_signatures`  | Signatures and which one is the default.                                                                                            | read              |
+| `save_signature`   | Creates or updates a plain-text signature, optionally as the default.                                                               | settings          |
+| `delete_signature` | Deletes a signature.                                                                                                                | settings + delete |
+| `get_settings`     | Mail's preferences: check interval, message format, quoting, fonts, sounds, header detail and more.                                                | read              |
+| `update_settings`  | Changes Mail's preferences.                                                                                                         | settings          |
+| `update_account`   | Changes an account's settings: enabled, sender name, aliases, Trash/Junk cleanup, IMAP storage/caching/compacting, POP server options, outgoing server. Never passwords. | settings          |
+| `import_mailbox`   | Imports an `.mbox` file or folder into On My Mac.                                                                                   | settings          |
+
+### Advanced
+
+| Tool              | What it does                                                                                                    | Needs   |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- | ------- |
+| `run_mail_script` | Runs an AppleScript or JavaScript-for-Automation script against Mail, for anything the other tools don't cover. | scripts |
+
 ### How the tools work together
 
 - **Message references.** List and search tools return each message as `{account, mailbox, id}`, and other tools take that object back. Ids change when a message moves, so move, copy and archive return the new references.
