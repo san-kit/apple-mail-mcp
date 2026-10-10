@@ -12,7 +12,8 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsc --watch",
-    "call": "node scripts/call.mjs"
+    "call": "node scripts/call.mjs",
+    "test:unit": "node --test test/unit/"
   },
   "engines": {
     "node": ">=20"
