@@ -12,8 +12,10 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsc --watch",
+    "test": "npm run build && node --test test/unit/ test/fake/",
     "call": "node scripts/call.mjs",
-    "test:unit": "node --test test/unit/"
+    "test:unit": "node --test test/unit/",
+    "test:fake": "node --test test/fake/"
   },
   "engines": {
     "node": ">=20"
