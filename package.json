@@ -13,9 +13,11 @@
     "start": "node dist/index.js",
     "dev": "tsc --watch",
     "test": "npm run build && node --test test/unit/ test/fake/",
+    "test:mail": "npm run build && node test/integration.mjs",
     "call": "node scripts/call.mjs",
     "test:unit": "node --test test/unit/",
-    "test:fake": "node --test test/fake/"
+    "test:fake": "node --test test/fake/",
+    "test:accounts": "npm run build && node test/accounts.mjs"
   },
   "engines": {
     "node": ">=20"
