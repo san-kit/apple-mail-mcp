@@ -1,6 +1,6 @@
 {
   "name": "@san-kit/apple-mail-mcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "MCP server for Apple Mail on macOS: let AI apps (Claude, Cursor, OpenCode, VS Code\u2026) read, search, organize, draft and send email, with per-project access limits, confirmation popups and an audit log.",
   "license": "MIT",
   "author": "san-kit",
