@@ -36,6 +36,44 @@ That's it. With no settings, the AI can read, search and organize mail and save 
 
 ## Set it up in your AI app
 
+Every app needs the same three things:
+
+| What                             | Value                                                        |
+| -------------------------------- | ------------------------------------------------------------ |
+| Command                          | `npx`                                                        |
+| Arguments                        | `-y`, `@san-kit/apple-mail-mcp`                              |
+| Environment variables (optional) | `APPLE_MAIL_*` settings, see [Configuration](#configuration) |
+
+Most apps let you configure the server **globally** (every project) and **per project** (one folder). A project entry with the same name replaces the global one in that project. That's how you give one project different limits, for example read-only or a single email address. The examples below use two settings, `APPLE_MAIL_PERMISSIONS=organize,draft` and `APPLE_MAIL_ACCOUNTS=Work`. Change or remove them as you like.
+
+| App                                                  | Global config                      | Project config           | Confirmation popups |
+| ---------------------------------------------------- | ---------------------------------- | ------------------------ | ------------------- |
+| [OpenCode](#opencode)                                | `~/.config/opencode/opencode.json` | `opencode.json`          | ✅                  |
+| [Claude Code](#claude-code)                          | `claude mcp add --scope user`      | `.mcp.json`              | ✅                  |
+| [Claude Desktop](#claude-desktop)                    | `claude_desktop_config.json`       | —                        | not confirmed       |
+| [Cursor / Grok Build](#cursor--grok-build)           | `~/.cursor/mcp.json`               | `.cursor/mcp.json`       | ✅                  |
+| [VS Code (GitHub Copilot)](#vs-code-github-copilot)  | `~/.copilot/mcp-config.json`       | `.mcp.json`              | ✅                  |
+| [Windsurf / Devin Desktop](#windsurf--devin-desktop) | `~/.config/devin/mcp_config.json`  | `.devin/mcp_config.json` | not confirmed       |
+| [Zed](#zed)                                          | `settings.json`                    | `.zed/settings.json`     | ❌                  |
+| [Codex CLI](#openai-codex-cli)                       | `~/.codex/config.toml`             | `.codex/config.toml`     | ✅                  |
+| [Gemini CLI](#gemini-cli)                            | `~/.gemini/settings.json`          | `.gemini/settings.json`  | ❌                  |
+
+Without popups, sending and deleting still work safely, just differently. See [Confirmation popups](#confirmation-popups).
+
+> [!IMPORTANT]
+> **Apps you open from the Dock may not find `npx` or `node`.** This affects Claude Desktop, Cursor, VS Code, Devin Desktop, Zed and JetBrains. These apps don't get your terminal's `PATH`, so the server fails with `spawn npx ENOENT` or `env: node: No such file or directory`. Using the full path to `npx` isn't enough on its own, because `npx` itself needs `node`. Fix it in two parts:
+>
+> - use the full path as the command: `which npx` prints it;
+> - add `PATH` to the environment variables, containing the folder `which node` is in:
+>
+> ```json
+> "command": "/opt/homebrew/bin/npx",
+> "args": ["-y", "@san-kit/apple-mail-mcp"],
+> "env": { "PATH": "/opt/homebrew/bin:/usr/bin:/bin" }
+> ```
+>
+> `/opt/homebrew/bin` is Homebrew on Apple silicon. Use `/usr/local/bin` on Intel Macs, or `~/.nvm/versions/node/<version>/bin` with nvm (written out in full). Command-line tools (Claude Code, Codex, Gemini CLI, OpenCode) use your shell's `PATH` and don't need this.
+
 ### OpenCode
 
 Add it with one command. Without `--global`, it goes into the current project's config:
@@ -126,6 +164,191 @@ claude mcp add apple-mail --scope user \
 - **Variables.** Values can use `${VAR}` or `${VAR:-default}`.
 - **Approval.** Claude Code asks you to approve servers from a project's `.mcp.json`.
 - **Checking.** Check the server with `claude mcp list`, or `/mcp` inside Claude Code.
+
+### Claude Desktop
+
+**Easiest: the extension.**
+1. Get the extension file `apple-mail-mcp-<version>.mcpb`: download it from the [Releases page](https://github.com/san-kit/apple-mail-mcp/releases), or build it from a copy of the source with `npm install && node scripts/build-mcpb.mjs` (it's written to `build/`).
+2. Double-click it to open Claude's install dialog. Or go to **Settings → Desktop app → Manage** (next to Extensions) **→ Advanced settings → Install Extension…** and choose the file. In the older Settings layout: **Settings → Extensions → Advanced settings → Install Extension…**
+3. Set the options in the form that appears. Leave them empty for the safe defaults.
+
+The extension runs on Claude's own built-in Node.js, so nothing else needs to be installed, and there are no `PATH` problems.
+
+**Or by hand.** Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (in the older Settings layout: **Claude → Settings → Developer → Edit Config** opens it). Add:
+
+```json
+{
+  "mcpServers": {
+    "apple-mail": {
+      "command": "/opt/homebrew/bin/npx",
+      "args": ["-y", "@san-kit/apple-mail-mcp"],
+      "env": {
+        "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+        "APPLE_MAIL_PERMISSIONS": "organize,draft",
+        "APPLE_MAIL_ACCOUNTS": "Work"
+      }
+    }
+  }
+}
+```
+
+- **Paths.** Adjust both paths to your Mac (see the note on Dock apps above).
+- **Restart.** Quit Claude completely (⌘Q) and open it again.
+- **Logs.** They're in `~/Library/Logs/Claude/mcp-server-apple-mail.log`.
+- **Different limits.** Claude Desktop has no per-project config. Add a second entry under another name, for example `apple-mail-readonly`.
+- **Popups.** Whether it shows confirmation popups for local servers isn't confirmed. Ask Claude to run `get_access_policy` and look at `client_supports_popups`.
+
+### Cursor / Grok Build
+
+Cursor was renamed **Grok Build** on November 30, 2026. It still uses the same files. **Global:** `~/.cursor/mcp.json`. **Project:** `.cursor/mcp.json` in the project folder.
+
+```json
+{
+  "mcpServers": {
+    "apple-mail": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@san-kit/apple-mail-mcp"],
+      "env": {
+        "APPLE_MAIL_PERMISSIONS": "organize,draft",
+        "APPLE_MAIL_ACCOUNTS": "Work"
+      }
+    }
+  }
+}
+```
+
+- **Variables.** Values can use `${env:NAME}`, `${userHome}` and `${workspaceFolder}`.
+- **Restart.** Restart the app after editing.
+- **PATH.** If the server doesn't start, see the note on Dock apps above.
+
+### VS Code (GitHub Copilot)
+
+Copilot reads the same `mcpServers` format as the other apps. **Global:** `~/.copilot/mcp-config.json`, which Copilot CLI shares. **Project:** `.mcp.json` in the workspace folder.
+
+```json
+{
+  "mcpServers": {
+    "apple-mail": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@san-kit/apple-mail-mcp"],
+      "env": {
+        "APPLE_MAIL_PERMISSIONS": "organize,draft",
+        "APPLE_MAIL_ACCOUNTS": "Work"
+      }
+    }
+  }
+}
+```
+
+Or add it from the Command Palette: **Chat: Open Customizations → MCP Servers → Add Server**. With Copilot CLI, run:
+
+```bash
+copilot mcp add apple-mail --env APPLE_MAIL_PERMISSIONS=organize,draft -- npx -y @san-kit/apple-mail-mcp
+```
+
+- **Precedence.** Project definitions win over the global file.
+- **Workspace Trust.** A project `.mcp.json` only loads in a trusted workspace.
+- **Variables.** Values can use `${NAME}` or `${NAME:-default}`.
+- **The older format.** `.vscode/mcp.json` with `"servers"` belongs to the deprecated Local harness (to be removed in February 2027). Use the files above for new setups.
+
+### Windsurf / Devin Desktop
+
+Windsurf was renamed **Devin Desktop** on June 2, 2026. **Global:** `~/.config/devin/mcp_config.json`. **Project:** `.devin/mcp_config.json`, or `.devin/mcp_config.local.json` for an entry you don't commit. An existing Windsurf file (`~/.codeium/windsurf/mcp_config.json`) is imported by Devin Local and Devin CLI.
+
+```json
+{
+  "mcpServers": {
+    "apple-mail": {
+      "command": "npx",
+      "args": ["-y", "@san-kit/apple-mail-mcp"],
+      "env": {
+        "APPLE_MAIL_PERMISSIONS": "organize,draft",
+        "APPLE_MAIL_ACCOUNTS": "Work"
+      }
+    }
+  }
+}
+```
+
+Or run:
+
+```bash
+devin mcp add -s user -e APPLE_MAIL_PERMISSIONS=organize,draft apple-mail -- npx -y @san-kit/apple-mail-mcp
+```
+
+### Zed
+
+**Global:** Zed's settings file (**zed: open settings file**). **Project:** `.zed/settings.json`. Or use **Settings → AI → MCP Servers → Add Server**.
+
+```json
+{
+  "context_servers": {
+    "apple-mail": {
+      "command": "npx",
+      "args": ["-y", "@san-kit/apple-mail-mcp"],
+      "env": {
+        "APPLE_MAIL_PERMISSIONS": "organize,draft",
+        "APPLE_MAIL_ACCOUNTS": "Work"
+      }
+    }
+  }
+}
+```
+
+- **Trust.** Servers from `.zed/settings.json` only start after you trust the folder.
+- **No popups.** Zed doesn't show confirmation popups, so sends are saved as drafts and deletes are refused unless you change [`APPLE_MAIL_CONFIRM`](#apple_mail_confirm).
+
+### OpenAI Codex CLI
+
+Add it with one command:
+
+```bash
+codex mcp add apple-mail \
+  --env APPLE_MAIL_PERMISSIONS=organize,draft \
+  --env APPLE_MAIL_ACCOUNTS=Work \
+  -- npx -y @san-kit/apple-mail-mcp
+```
+
+Or edit the config yourself. **Global:** `~/.codex/config.toml`, which the ChatGPT app and the IDE extension share. **Project:** `.codex/config.toml`, used in trusted projects only.
+
+```toml
+[mcp_servers.apple-mail]
+command = "npx"
+args = ["-y", "@san-kit/apple-mail-mcp"]
+tool_timeout_sec = 600
+
+[mcp_servers.apple-mail.env]
+APPLE_MAIL_PERMISSIONS = "organize,draft"
+APPLE_MAIL_ACCOUNTS = "Work"
+```
+
+- **Timeout.** Codex stops a tool after 60 seconds by default. `tool_timeout_sec = 600` gives big searches and exports, and the time you take to answer a confirmation popup, enough room.
+- **Popups.** They appear in the terminal interface. With `approval_policy = "never"`, or a granular policy with `mcp_elicitations = false`, Codex rejects them automatically, so sends become drafts.
+- **Checking.** Check the server with `/mcp`.
+
+### Gemini CLI
+
+**Global:** `~/.gemini/settings.json`. **Project:** `.gemini/settings.json`; project settings win over global ones.
+
+```json
+{
+  "mcpServers": {
+    "apple-mail": {
+      "command": "npx",
+      "args": ["-y", "@san-kit/apple-mail-mcp"],
+      "env": {
+        "APPLE_MAIL_PERMISSIONS": "organize,draft",
+        "APPLE_MAIL_ACCOUNTS": "Work"
+      }
+    }
+  }
+}
+```
+
+- **Checking.** Check the server with `gemini mcp list`.
+- **No popups.** Gemini CLI doesn't show confirmation popups, so sends are saved as drafts and deletes are refused unless you change [`APPLE_MAIL_CONFIRM`](#apple_mail_confirm).
 
 ## macOS permissions
 
