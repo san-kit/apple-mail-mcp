@@ -350,6 +350,63 @@ APPLE_MAIL_ACCOUNTS = "Work"
 - **Checking.** Check the server with `gemini mcp list`.
 - **No popups.** Gemini CLI doesn't show confirmation popups, so sends are saved as drafts and deletes are refused unless you change [`APPLE_MAIL_CONFIRM`](#apple_mail_confirm).
 
+### More apps
+
+All of these accept a local stdio server. Most use the same `mcpServers` JSON as Cursor, with `command`, `args` and `env`. Where an app differs, the table says how.
+
+| App | Where to add it | Format / notes |
+| --- | --- | --- |
+| **ChatGPT desktop app** (macOS) | Settings → MCP servers → Add server → STDIO | Shares `~/.codex/config.toml` with Codex: use the [Codex](#openai-codex-cli) snippet |
+| **GitHub Copilot CLI** | `~/.copilot/mcp-config.json`; project `.mcp.json` or `.github/mcp.json` | `mcpServers`; `copilot mcp add apple-mail --env APPLE_MAIL_PERMISSIONS=organize,draft -- npx -y @san-kit/apple-mail-mcp` |
+| **Antigravity** (Google: CLI, IDE, app) | `~/.gemini/config/mcp_config.json`; workspace `.agents/mcp_config.json` | `mcpServers`; or `agy mcp add -e APPLE_MAIL_PERMISSIONS=organize,draft apple-mail -- npx -y @san-kit/apple-mail-mcp` |
+| **Goose** | `~/.config/goose/config.yaml`, or `goose configure` → Add Extension → Command-line Extension | YAML: `extensions: { apple-mail: { name: apple-mail, type: stdio, cmd: npx, args: ["-y", "@san-kit/apple-mail-mcp"], envs: { APPLE_MAIL_PERMISSIONS: "organize,draft" }, enabled: true } }` |
+| **Amp** | `~/.config/amp/settings.json`; workspace `.amp/settings.json` | Key `"amp.mcpServers"`, same shape inside. Run `amp mcp approve apple-mail` for workspace servers |
+| **Kiro** (IDE and CLI) | `~/.kiro/settings/mcp.json`; workspace `.kiro/settings/mcp.json` | `mcpServers`. Put env values in the JSON (the CLI's `--env` splits values at commas) |
+| **Kilo Code** | `~/.config/kilo/kilo.jsonc`; project `kilo.jsonc` or `.kilo/kilo.jsonc`; in VS Code: Settings → MCP → Add Server → Local (stdio) | OpenCode style: `"mcp": { "apple-mail": { "type": "local", "command": ["npx", "-y", "@san-kit/apple-mail-mcp"], "environment": { … } } }` |
+| **Continue** | Workspace `.continue/mcpServers/apple-mail.yaml` (a Claude/Cursor JSON file also works there) | YAML with top-level `name`, `version`, `schema: v1`, then an `mcpServers:` list with `name`, `type: stdio`, `command`, `args`, `env`; agent mode only |
+| **Warp** | Settings → Agents → MCP servers → + Add (paste JSON); `~/.warp/.mcp.json` or project `.warp/.mcp.json` | `mcpServers`; can also read the Claude Code (`~/.claude.json`, `.mcp.json`) and Codex (`~/.codex/config.toml`) configs once that provider's toggle is on |
+| **LM Studio** | Program tab → Install → Edit mcp.json | `mcpServers` |
+| **Raycast AI** | Run the **Install MCP Server** command | Form: Transport stdio, Command `npx`, Arguments `-y @san-kit/apple-mail-mcp`, Environment `APPLE_MAIL_PERMISSIONS=organize,draft` |
+| **BoltAI** | Settings → MCP Servers, or `~/.boltai/mcp.json` (can import from Cursor/Claude Desktop) | `mcpServers`; add npx's folder under PATH Entries if needed |
+| **Qwen Code** | `~/.qwen/settings.json`; project `.qwen/settings.json` | `mcpServers`; or `qwen mcp add -s user apple-mail -e APPLE_MAIL_PERMISSIONS=organize,draft npx -y @san-kit/apple-mail-mcp` |
+| **Kimi Code CLI** | `~/.kimi/mcp.json` | `mcpServers`; or `kimi mcp add --transport stdio apple-mail -- npx -y @san-kit/apple-mail-mcp` (env in the JSON) |
+| **Crush** (Charm) | `~/.config/crush/crushrc` or project `.crushrc` / `crushrc`; legacy `crush.json` / `.crush.json` (still read) | Legacy JSON: `"mcp": { "apple-mail": { "type": "stdio", "command": "npx", "args": ["-y", "@san-kit/apple-mail-mcp"], "env": { … } } }` |
+| **Augment / Auggie CLI** | `~/.augment/settings.json`; project `.augment/settings.json` | `mcpServers`; or `auggie mcp add apple-mail --command npx --args "-y @san-kit/apple-mail-mcp" --env APPLE_MAIL_PERMISSIONS=organize,draft` |
+| **Grok Build TUI** | `~/.grok/config.toml`; project `.grok/config.toml` (also reads `~/.cursor/mcp.json`, `.mcp.json`) | TOML like Codex; or `grok mcp add apple-mail -- npx -y @san-kit/apple-mail-mcp` (env in the TOML) |
+| **Devin CLI** | `~/.config/devin/mcp_config.json`; project `.devin/mcp_config.json` | `mcpServers`; or `devin mcp add -s user apple-mail -- npx -y @san-kit/apple-mail-mcp` |
+| **Cline** | MCP Servers icon → Configure tab → Configure MCP Servers; CLI: `~/.cline/data/settings/cline_mcp_settings.json` | `mcpServers`; can't show popups |
+| **JetBrains AI Assistant** | Settings → Tools → AI Assistant → Model Context Protocol (MCP), or **Import from Claude** | `mcpServers` |
+
+**Any other client.** The server speaks MCP over **stdio**, in both the current protocol (2026-07-28) and earlier versions. Point your client at `npx -y @san-kit/apple-mail-mcp`, or at `node /absolute/path/to/apple-mail-mcp/dist/index.js` for a local copy, and pass settings as environment variables. If your client can't set environment variables, use flags. Every setting works as a flag with the same name:
+
+```json
+"args": ["-y", "@san-kit/apple-mail-mcp", "--permissions=organize,draft", "--accounts=Work"]
+```
+
+Remote or cloud agents can't use it, because it must run on the Mac where Mail is. That includes Amp's remote runners, hosted Cursor/Grok agents and ChatGPT on the web.
+
+### Run from source instead of npm
+
+```bash
+git clone https://github.com/san-kit/apple-mail-mcp.git
+cd apple-mail-mcp
+npm install          # installs dependencies and builds dist/
+```
+
+Then use `node` as the command, with the full path to `dist/index.js`. With the full path to `node` too, this works from Dock apps without any `PATH` setting:
+
+```json
+{
+  "mcpServers": {
+    "apple-mail": {
+      "command": "/opt/homebrew/bin/node",
+      "args": ["/Users/you/code/apple-mail-mcp/dist/index.js"]
+    }
+  }
+}
+```
+
+After pulling updates, run `npm install` again to rebuild.
 ## macOS permissions
 
 **Automation (required).** The first time the server talks to Mail, macOS asks:
