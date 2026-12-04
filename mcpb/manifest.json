@@ -1,0 +1,95 @@
+{
+  "manifest_version": "0.3",
+  "name": "apple-mail-mcp",
+  "display_name": "Apple Mail",
+  "version": "0.0.0",
+  "description": "Read, search, organize, draft and send Apple Mail from Claude, with per-account limits and a confirmation before anything is sent or deleted.",
+  "long_description": "Works with every account in Apple Mail (iCloud, Gmail, Outlook, Exchange, IMAP) and your local folders, directly on your Mac: no passwords, no cloud service. Out of the box Claude can read, search, organize and write drafts; sending, deleting and changing settings stay off until you allow them. You can limit it to certain accounts, email addresses or folders. Every send and delete waits for your confirmation, and every change is written to an audit log.",
+  "author": { "name": "san-kit" },
+  "repository": { "type": "git", "url": "https://github.com/san-kit/apple-mail-mcp.git" },
+  "homepage": "https://github.com/san-kit/apple-mail-mcp",
+  "support": "https://github.com/san-kit/apple-mail-mcp/issues",
+  "license": "MIT",
+  "keywords": [
+    "mail",
+    "email",
+    "apple mail",
+    "macos",
+    "gmail",
+    "outlook",
+    "icloud"
+  ],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/index.js"],
+      "env": {
+        "APPLE_MAIL_READ_ONLY": "${user_config.read_only}",
+        "APPLE_MAIL_PERMISSIONS": "${user_config.permissions}",
+        "APPLE_MAIL_ACCOUNTS": "${user_config.accounts}",
+        "APPLE_MAIL_ADDRESSES": "${user_config.addresses}",
+        "APPLE_MAIL_MAILBOXES": "${user_config.mailboxes}",
+        "APPLE_MAIL_ALLOWED_RECIPIENTS": "${user_config.allowed_recipients}",
+        "APPLE_MAIL_CONFIRM": "${user_config.confirm}"
+      }
+    }
+  },
+  "user_config": {
+    "read_only": {
+      "type": "boolean",
+      "title": "Read-only",
+      "description": "Only read and search. Nothing can be changed, written, sent or deleted. Overrides Permissions.",
+      "default": false,
+      "required": false
+    },
+    "permissions": {
+      "type": "string",
+      "title": "Permissions",
+      "description": "What Claude may do besides reading, comma-separated: organize, draft, send, delete, settings, all. Leave empty for the safe default (organize,draft).",
+      "default": "organize,draft",
+      "required": false
+    },
+    "accounts": {
+      "type": "string",
+      "title": "Only these accounts",
+      "description": "Comma-separated account names or email addresses as shown in Mail. Leave empty for all accounts.",
+      "default": "",
+      "required": false
+    },
+    "addresses": {
+      "type": "string",
+      "title": "Only these email addresses",
+      "description": "Only mail sent to or from these addresses is visible, and mail is only sent from them. Examples: me@example.com, *@example.com, !sales@example.com. Leave empty for all.",
+      "default": "",
+      "required": false
+    },
+    "mailboxes": {
+      "type": "string",
+      "title": "Only these folders",
+      "description": "Comma-separated folders, e.g. Work:Clients/Acme, inbox. Leave empty for all folders.",
+      "default": "",
+      "required": false
+    },
+    "allowed_recipients": {
+      "type": "string",
+      "title": "Only send to",
+      "description": "Mail can only be sent to these addresses, e.g. *@example.com, boss@example.org. Leave empty for anyone.",
+      "default": "",
+      "required": false
+    },
+    "confirm": {
+      "type": "string",
+      "title": "Ask before",
+      "description": "Actions that need your Yes in a popup: send, delete, organize, settings, all, none. Leave empty for the default (send,delete).",
+      "default": "send,delete",
+      "required": false
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": ["darwin"],
+    "runtimes": { "node": ">=20.0.0" }
+  }
+}
