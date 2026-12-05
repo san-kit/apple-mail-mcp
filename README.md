@@ -650,6 +650,104 @@ How long one call to Mail may take, in milliseconds. **Default: `180000`** (3 mi
 
 The most text one tool answer may contain. **Default: `60000`**, range `2000`–`2000000`. Longer answers are cut, and the AI is told to page with `limit`, `offset` or `max_chars`. Lower it to save your AI's context window, or raise it if your model has a large one.
 
+## Example setups
+
+**Read-only assistant.** Summaries, search, insights. Nothing can change:
+
+```
+APPLE_MAIL_READ_ONLY=true
+```
+
+**Inbox cleaner that never writes email:**
+
+```
+APPLE_MAIL_PERMISSIONS=organize
+APPLE_MAIL_CONFIRM=send,delete,organize
+```
+
+**Full assistant**, with a popup before every send and delete (the default for `CONFIRM`):
+
+```
+APPLE_MAIL_PERMISSIONS=all
+```
+
+**One project, one address, may read and send.** It sees only mail to or from `me@example.com` and sends only as that address:
+
+```
+APPLE_MAIL_ADDRESSES=me@example.com
+APPLE_MAIL_PERMISSIONS=send
+```
+
+`send` includes drafts. Add `organize` if the project should also file or flag mail.
+
+**Work account only; sends only inside the company:**
+
+```
+APPLE_MAIL_ACCOUNTS=Work
+APPLE_MAIL_PERMISSIONS=organize,draft,send
+APPLE_MAIL_ALLOWED_RECIPIENTS=*@example.com
+```
+
+**One client's folder only:**
+
+```
+APPLE_MAIL_MAILBOXES=Work:Clients/Acme
+APPLE_MAIL_PERMISSIONS=organize
+```
+
+**Different limits per project.** Configure a safe default globally, and override it in the projects that need more (or less). For example, globally in OpenCode or Cursor use no settings. Then in one project's `opencode.json` or `.cursor/mcp.json`, add the same `apple-mail` entry with:
+
+```json
+"env": { "APPLE_MAIL_ADDRESSES": "me@example.com", "APPLE_MAIL_PERMISSIONS": "send" }
+```
+
+In OpenCode the key is `"environment"`. In Claude Code, run `claude mcp add` with `--scope local` inside that project.
+
+## Address limits explained
+
+`APPLE_MAIL_ADDRESSES` decides visibility **per message**. A message is visible when an allowed address appears as:
+
+1. **the address it was delivered to** (Mail's `Original-Recipient` header). This also covers mail where you were in **Bcc** and mail sent to a **catch-all** address;
+2. a **To** or **Cc** recipient;
+3. the **sender**.
+
+Everything else is invisible. It isn't listed, searched, counted (unread counts only include visible mail), exported, or readable by id.
+
+**Example.** One iCloud account has three addresses: `me@example.com`, `sales@example.com` and `me@example.org`. The `example.com` domain uses catch-all. Someone writes to `hello@example.com`:
+
+| `APPLE_MAIL_ADDRESSES`              | Visible?                                      | Can send from                         |
+| ----------------------------------- | --------------------------------------------- | ------------------------------------- |
+| _(not set)_                         | yes                                           | all three addresses                   |
+| `me@example.com`                    | **no**: only mail to/from `me@` is visible    | `me@example.com`                      |
+| `*@example.com`                     | yes, along with all other `@example.com` mail | `me@example.com`, `sales@example.com` |
+| `*@example.com, !sales@example.com` | yes; `sales@`'s own mail is hidden            | `me@example.com`                      |
+
+**Sending.** Mail can only be sent from allowed addresses that exist in Mail, meaning addresses listed in the account's settings. A reply goes out from the allowed address the original was delivered to. Mail can't send _from_ a catch-all address you haven't added to the account, so replies to catch-all mail use the first allowed address.
+
+**Shared things.** Folders, Trash, rules, signatures and Mail preferences belong to the whole account. While addresses are limited, the AI can still move messages into existing folders and create new ones. It can't rename or delete folders, erase Trash, or change rules, signatures or account settings.
+
+## Account types: Gmail, Outlook, iCloud
+
+The server was tested end to end on real Gmail, Outlook.com and iCloud accounts: drafts, sending between them, replies, forwards, attachments, moving, archive, junk and deleting. Each type behaves a little differently, and the server handles that for you.
+
+**Gmail.** Gmail uses labels, which Mail shows as folders (`[Gmail]/All Mail`, `Important`, `Starred`, your labels). One email can therefore appear in several folders at once.
+- Search results, bulk selections, exports and statistics count each email **once**, using the copy in the most "real" folder (Inbox, then your folders, then Gmail's virtual folders).
+- **Archive** moves to `[Gmail]/All Mail`, as Mail's Archive button does. The server finds that folder in any Gmail language.
+- **Delete** moves the email to Gmail's Bin, which removes it from every label. Leftover copies of the same email, such as old draft versions, are removed too.
+- Copying to a label adds the label; it doesn't make a second email.
+
+**Outlook / Microsoft 365 / Exchange.** In current Mail these accounts are a newer account type, which Mail reports as `unknown`.
+- Moving mail into Outlook's own folders (Inbox, Archive, Junk Email, Deleted Items) works.
+- Folders **created or renamed by script** may exist only on your Mac. Outlook's servers can undo moves into them, and renames, a few seconds later. The server watches for this. Instead of claiming success, it reports "The server undid this move/rename" with the email's current location.
+- Create or rename Outlook folders in Mail or on the web, and they work normally.
+- Outlook's servers convert text attachments to Windows line endings.
+
+**iCloud.** All addresses of an iCloud account, including custom domains, share one inbox. Use [`APPLE_MAIL_ADDRESSES`](#apple_mail_addresses) to split them per project. Mail sent through **Hide My Email** shows a relay sender such as `support_at_shop_com_…@icloud.com`. The insight tools decode it back to the real sender (`support@shop.com`) to tell newsletters from people.
+
+**All accounts.**
+- `check_mail` fetches new mail into the inbox right away. Mail downloads other folders, such as **Junk**, on its own schedule. If a server's spam filter files a new email in Junk, it can take several minutes to show up.
+- Deleting folders by script is refused by Mail on current macOS for every account type (see [Known limitations](#known-limitations)).
+
 ## Tools
 
 Which tools the AI sees depends on your [permissions](#apple_mail_permissions). The **Needs** column shows the permission each tool requires. _read_ is always on.
