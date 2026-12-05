@@ -1,0 +1,12 @@
+{
+  "name": "apple-mail-mcp",
+  "owner": { "name": "san-kit" },
+  "description": "Apple Mail MCP server for Claude Code.",
+  "plugins": [
+    {
+      "name": "apple-mail",
+      "source": "./",
+      "description": "Read, search, organize, draft and send Apple Mail from Claude Code, with per-project limits and confirmation popups."
+    }
+  ]
+}

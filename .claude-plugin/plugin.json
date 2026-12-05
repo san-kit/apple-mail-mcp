@@ -1,0 +1,57 @@
+{
+  "name": "apple-mail",
+  "version": "0.7.0",
+  "description": "Apple Mail for Claude Code: read, search, organize, draft and send email from every account in Mail on your Mac, with per-project limits and a confirmation before anything is sent or deleted.",
+  "author": { "name": "san-kit" },
+  "homepage": "https://github.com/san-kit/apple-mail-mcp",
+  "repository": "https://github.com/san-kit/apple-mail-mcp",
+  "license": "MIT",
+  "keywords": [
+    "mail",
+    "email",
+    "apple-mail",
+    "macos",
+    "gmail",
+    "outlook",
+    "icloud",
+    "mcp"
+  ],
+  "userConfig": {
+    "permissions": {
+      "type": "string",
+      "title": "Permissions",
+      "description": "What Claude may do besides reading, comma-separated: organize, draft, send, delete, settings, all. Empty = organize,draft.",
+      "default": "organize,draft"
+    },
+    "accounts": {
+      "type": "string",
+      "title": "Only these accounts",
+      "description": "Comma-separated account names or addresses as shown in Mail. Empty = all accounts.",
+      "default": ""
+    },
+    "addresses": {
+      "type": "string",
+      "title": "Only these email addresses",
+      "description": "Only mail to/from these addresses is visible and mail is only sent from them, e.g. me@example.com, *@example.com. Empty = all.",
+      "default": ""
+    },
+    "confirm": {
+      "type": "string",
+      "title": "Ask before",
+      "description": "Actions that need your Yes in a popup: send, delete, organize, settings, all, none. Empty = send,delete.",
+      "default": "send,delete"
+    }
+  },
+  "mcpServers": {
+    "apple-mail": {
+      "command": "npx",
+      "args": ["-y", "@san-kit/apple-mail-mcp@0.7.0"],
+      "env": {
+        "APPLE_MAIL_PERMISSIONS": "${user_config.permissions}",
+        "APPLE_MAIL_ACCOUNTS": "${user_config.accounts}",
+        "APPLE_MAIL_ADDRESSES": "${user_config.addresses}",
+        "APPLE_MAIL_CONFIRM": "${user_config.confirm}"
+      }
+    }
+  }
+}
