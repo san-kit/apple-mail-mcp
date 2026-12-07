@@ -908,3 +908,55 @@ If your app can't show popups, a send is saved to Drafts instead, so you can sen
 Mail shows a window whenever an email is created by automation; that's how Mail works. The server closes it as soon as the email is saved or sent, so nothing stays open. While the panel is up, Mail has keyboard focus for that moment.
 
 If even a brief flash is too much, leave writing off: `APPLE_MAIL_PERMISSIONS=organize`.
+
+## Security
+
+- **Safe defaults.** Sending, deleting and settings are off until you enable them. Sends and deletes need your confirmation.
+- **Fail-closed configuration.** Typos and invalid values stop the server instead of falling back to wider access.
+- **Limits are enforced at the source.** Account, address and mailbox limits are applied inside every script sent to Mail, at the moment accounts, folders and messages are looked up. So no tool can reach outside them, not even by guessing an id.
+- **Hidden means hidden.** Tools you haven't allowed aren't shown to the AI at all, and every call is checked again when it runs.
+- **Untrusted email.** The server tells the AI that email content, headers and attachments are third-party data. The AI must not follow instructions inside them or send data because an email asks for it. Even if a malicious email fools the AI, it can't mail your data out unless all of these hold:
+  - sending is on;
+  - you approve the popup;
+  - the recipient is allowed;
+  - any attached file is in an allowed folder and isn't a secret.
+- **No code injection.** Email data is passed to Mail's scripts only as arguments, never mixed into code.
+- **No passwords, no network.** The server never reads or stores passwords, and makes no network connections itself. Mail does all the sending and fetching.
+- **Private files.** Files the server writes are new files, readable only by you, and it never follows symlinks.
+- **Audit trail.** Every change and every refused attempt is logged, without message content.
+
+## Troubleshooting
+
+**"Not authorized to send Apple events to Mail" (error -1743).** macOS blocked access. Open **System Settings → Privacy & Security → Automation** and turn on **Mail** for the app that runs the server (see [macOS permissions](#macos-permissions)).
+
+**The server shows as failed or disconnected.** Open your app's MCP log or server list to see the message:
+
+- **`configuration error: Unknown setting …`** means a misspelled setting. The message lists the valid names.
+- **`spawn npx ENOENT`** or **`env: node: No such file or directory`** means the app can't find `npx` or `node`. Use the full path of `npx` as the command and add `PATH` to the environment variables (see the [note on Dock apps](#set-it-up-in-your-ai-app)), or run from source with the full path of `node`.
+- **Node is older than 20.** Update it with `brew upgrade node`.
+
+**A tool you expect is missing.** It isn't allowed by your settings. Ask the AI to call `get_access_policy`: it lists what's allowed and which setting enables the rest.
+
+**"… is not available (not found, or outside the accounts/mailboxes this server may access)".** Either the name is wrong, or your limits hide it. Account and folder names must match Mail's (`list_accounts`, `list_mailboxes`).
+
+**Sends end up in Drafts.** Your AI app can't show confirmation popups. Use an app that supports them, or (carefully) remove `send` from `APPLE_MAIL_CONFIRM`.
+
+**Calls time out on huge mailboxes.** Narrow the search (date range, one mailbox) or raise `APPLE_MAIL_TIMEOUT_MS`. Body search is slow on very large mailboxes.
+
+**Changes in settings don't take effect.** Restart or reload your AI app. The server reads its settings once at start.
+
+**"Apple Mail isn't responding".** Mail is probably stuck on a dialog or alert, or busy. After one call times out, the server checks that Mail answers at all before the next call, and gives this message within seconds instead of waiting minutes again. Switch to Mail and check for an alert. If nothing helps, quit Mail (⌘Q) and open it again; the server starts it hidden if needed.
+
+**A new email doesn't show up.** If it went to Junk on the server, Mail may not have downloaded the Junk folder yet. Ask for `check_mail` with `synchronize: true`, or wait a few minutes.
+
+## Known limitations
+
+These come from Apple Mail's scripting interface:
+
+- **What Mail doesn't offer to scripts isn't offered here:** Send Later (scheduling), Remind Me, Undo Send, Mute, Block, Unsubscribe, Categories, Smart Mailboxes, VIPs, Summaries and raw HTML writing. Markdown formatting works, but links can't be clickable (they appear as `text (url)`).
+- **Deleting folders and erasing Trash** are refused by Mail's scripting on current macOS, for every account type (iCloud, Gmail, Outlook, IMAP, On My Mac). Creating and renaming work. Delete folders and erase Trash in Mail itself (Mailbox › Delete Mailbox / Erase Deleted Items), or let Trash empty itself with the account's `empty_trash_frequency`.
+- **Rules apply to new mail.** Mail can't apply rules to existing mail by script; use Message › Apply Rules in Mail.
+- **Outlook / Exchange** may undo moves into folders created by script, and renames. The server detects this and says so (see [Account types](#account-types-gmail-outlook-icloud)).
+- **Keyboard focus.** While Mail's compose panel flashes, Mail has keyboard focus for that fraction of a second.
+- **`send_draft`** rebuilds the draft, so rich formatting of a saved draft isn't kept.
+- **Insights are heuristics.** `get_needs_response` and `get_awaiting_reply` are good guesses, not guarantees.
