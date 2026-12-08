@@ -1,6 +1,35 @@
 # Apple Mail MCP
 
-An MCP server that lets AI apps read, search and organize Apple Mail on your Mac.
+An [MCP](https://modelcontextprotocol.io) server that lets AI apps work with **Apple Mail on your Mac**: Claude Code, Claude Desktop, Cursor (Grok Build), OpenCode, VS Code with GitHub Copilot, Windsurf (Devin Desktop), Zed, Codex, Gemini CLI, or any other MCP client.
+
+It works with every account you have set up in Mail (iCloud, including custom domains, Gmail, Exchange, Outlook, Yahoo, IMAP) and with your local "On My Mac" folders. It talks to Mail directly on your Mac. No passwords, no cloud service, no extra mail connector.
+
+- **47 tools.** Read, search, organize, write (Markdown becomes formatted email), reply, forward, send, drafts, rules, signatures, insights and export.
+- **5 ready-made prompts.** Inbox triage, draft a reply, daily digest, follow-ups and newsletter cleanup.
+- **Safe by default.** Out of the box it can read, organize and write drafts. Sending, deleting and changing settings stay off until you turn them on.
+- **Limits per project.** Restrict a project to certain email addresses, accounts or folders, or make it read-only.
+- **You stay in control.** Every send and every delete waits for your Yes in a confirmation popup, and every change is written to an audit log.
+- **Tested for real.** Over 2,000 automated tests, plus end-to-end runs on real Gmail, Outlook and iCloud accounts.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Set it up in your AI app](#set-it-up-in-your-ai-app)
+- [macOS permissions](#macos-permissions)
+- [Configuration](#configuration)
+- [Example setups](#example-setups)
+- [Address limits explained](#address-limits-explained)
+- [Account types: Gmail, Outlook, iCloud](#account-types-gmail-outlook-icloud)
+- [Tools](#tools)
+- [Prompts](#prompts)
+- [Confirmation popups](#confirmation-popups)
+- [Will Mail pop up on screen?](#will-mail-pop-up-on-screen)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Known limitations](#known-limitations)
+- [Development](#development)
+- [License](#license)
 
 ## Requirements
 
@@ -960,3 +989,62 @@ These come from Apple Mail's scripting interface:
 - **Keyboard focus.** While Mail's compose panel flashes, Mail has keyboard focus for that fraction of a second.
 - **`send_draft`** rebuilds the draft, so rich formatting of a saved draft isn't kept.
 - **Insights are heuristics.** `get_needs_response` and `get_awaiting_reply` are good guesses, not guarantees.
+
+## Development
+
+```bash
+npm install            # installs dependencies and builds dist/
+npm run build          # compile TypeScript (src/ → dist/)
+npm run dev            # rebuild on change
+npm test               # build + every automated test (no Mail needed)
+npm run test:unit      # pure logic only
+npm run test:fake      # tools against the simulated Mail
+npm run test:mail      # live: reads your real Mail, organizes copies in a local test folder
+npm run test:accounts  # live: end-to-end on real accounts (see below)
+npm run call -- --list # list tools over a real MCP connection
+node scripts/build-mcpb.mjs   # build the Claude Desktop extension into build/
+```
+
+### Tests
+
+Over 2,000 automated tests run in a few seconds without Mail, plus two live suites for real Mail. There are three layers:
+
+1. **Unit tests** (`test/unit/`) cover the pure logic: every setting and its errors, permission and limit rules, file guards, Markdown conversion, address parsing, the needs-response scoring, error hints and release consistency.
+2. **Simulated-Mail tests** (`test/fake/`) run the server's **real** Mail scripts against a simulated Apple Mail (`test/helpers/fake-mail.mjs`), through a real MCP client. The simulation has accounts of all three styles, nested folders, Gmail's label layout, drafts, sending between accounts, rules, signatures and settings. It also has Mail's quirks: ids change on move, and folder deletion is refused.
+   - These tests check what each tool returns *and* what happened to the mail.
+   - That includes the access limits enforced inside the scripts, every popup path, both protocol versions and the audit log.
+   - They run on any OS, in CI.
+3. **Live tests** use your real Mail:
+   - `test:mail` reads mail and organizes copies inside one local folder. Create an On My Mac folder named `MCP Test` first, or set `APPLE_MAIL_TEST_MAILBOX`.
+   - `test:accounts` is the full end-to-end run on real accounts. Set `APPLE_MAIL_TEST_ACCOUNTS="Gmail,Outlook,iCloud"` (your account names in Mail). Add `APPLE_MAIL_TEST_SEND=1` to also send test emails in a ring between *those* accounts. Everything is tagged "MCP Test <run id>", goes only to the tested accounts' own addresses, and is moved to Trash at the end. The test folder `MCP Test` is reused, because Mail can't delete folders by script.
+
+| Live variable | Adds |
+| --- | --- |
+| `APPLE_MAIL_TEST_ADDRESS=you@example.com` | `test:mail` checks the address limit, read-only |
+| `APPLE_MAIL_TEST_COMPOSE=1` | `test:mail` checks drafts without recipients, and declined sends to your own address |
+| `APPLE_MAIL_TEST_SETTINGS=1` | `test:mail` creates and removes a disabled test rule and signature |
+
+CI (`.github/workflows/ci.yml`) builds and runs the unit and simulated-Mail tests on macOS and Linux with Node 20, 22 and 24. It also checks that the npm package contains only the built server.
+
+### Layout
+
+| Path | Contents |
+| --- | --- |
+| `src/index.ts` | entry point: settings, startup |
+| `src/config.ts` | parsing and validating `APPLE_MAIL_*` settings |
+| `src/policy.ts` | permissions and limits, the summary given to the AI |
+| `src/prelude.ts` | script library run inside Mail; enforces account/address/mailbox limits |
+| `src/osa.ts` | runs scripts via `osascript` (queueing, timeouts, cancellation, error hints, large arguments) |
+| `src/tools/*.ts` | the tools, one file per area |
+| `src/heuristics.ts` | "is this automated mail / does it need a reply" scoring |
+| `src/prompts.ts` | the prompts |
+| `src/markdown.ts` | Markdown → Mail rich text |
+| `src/paths.ts` | file allow-lists and safe file writing |
+| `src/audit.ts` | the audit log |
+| `test/` | unit, simulated-Mail and live tests; `test/helpers/` has the simulation and harness |
+| `mcpb/`, `scripts/build-mcpb.mjs` | Claude Desktop extension |
+| `.claude-plugin/` | Claude Code plugin and marketplace |
+
+## License
+
+[MIT](LICENSE)
