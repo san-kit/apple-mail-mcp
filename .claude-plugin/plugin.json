@@ -1,6 +1,6 @@
 {
   "name": "apple-mail",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Apple Mail for Claude Code: read, search, organize, draft and send email from every account in Mail on your Mac, with per-project limits and a confirmation before anything is sent or deleted.",
   "author": { "name": "san-kit" },
   "homepage": "https://github.com/san-kit/apple-mail-mcp",
@@ -45,7 +45,7 @@
   "mcpServers": {
     "apple-mail": {
       "command": "npx",
-      "args": ["-y", "@san-kit/apple-mail-mcp@1.0.0"],
+      "args": ["-y", "@san-kit/apple-mail-mcp@1.0.1"],
       "env": {
         "APPLE_MAIL_PERMISSIONS": "${user_config.permissions}",
         "APPLE_MAIL_ACCOUNTS": "${user_config.accounts}",

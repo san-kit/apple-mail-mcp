@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+
+- Saved attachments and exports get file names of at most 200 bytes, so very long non-English or emoji names also save on network shares and external drives, and a shortened name keeps its extension.
+- The test suite runs on Node 20, 22 and 24, on macOS and Linux.
+
 ## 1.0.0
 
 First public release.

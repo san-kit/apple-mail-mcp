@@ -61,7 +61,7 @@ That's it. With no settings, the AI can read, search and organize mail and save 
 - **Claude Desktop:** install the extension file. It runs on Claude's built-in Node.js, so you don't install anything else (see [Claude Desktop](#claude-desktop)).
 - **Claude Code:** install the plugin (see [Claude Code](#claude-code)).
 
-> `npx -y @san-kit/apple-mail-mcp` downloads the server the first time and then runs it from the npm cache. To pin a version, use `@san-kit/apple-mail-mcp@1.0.0`.
+> `npx -y @san-kit/apple-mail-mcp` downloads the server the first time and then runs it from the npm cache. To pin a version, use `@san-kit/apple-mail-mcp@1.0.1`.
 
 ## Set it up in your AI app
 
