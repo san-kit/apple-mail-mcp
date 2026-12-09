@@ -17,11 +17,16 @@ jobs:
         os: [macos-latest, ubuntu-latest]
         node: [20, 22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # The server only runs on macOS ("os": ["darwin"] keeps npm from installing it
+      # elsewhere), but its tests run anywhere: drop that guard in this checkout only.
+      - name: Allow installing on Linux (tests only)
+        if: runner.os == 'Linux'
+        run: npm pkg delete os
       - name: Install
         run: npm ci
       - name: Build and test (unit + simulated Mail)
