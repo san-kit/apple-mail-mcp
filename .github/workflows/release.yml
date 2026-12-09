@@ -41,7 +41,14 @@ jobs:
       - name: Build the Claude Desktop extension
         run: node scripts/build-mcpb.mjs
       - name: Publish to npm
-        run: npm publish
+        run: |
+          name=$(node -p 'require("./package.json").name'); v=$(node -p 'require("./package.json").version')
+          # Already published (e.g. by hand): don't fail, still create the GitHub release.
+          if [ "$(npm view "$name@$v" version 2>/dev/null)" = "$v" ]; then
+            echo "$name@$v is already on npm; not publishing it again."
+          else
+            npm publish
+          fi
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
