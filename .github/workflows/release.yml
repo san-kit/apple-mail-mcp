@@ -1,0 +1,57 @@
+name: Release
+
+# Push a version tag (v1.2.3) to publish that version to npm and create the GitHub
+# release with the Claude Desktop extension attached. npm accepts the publish through
+# trusted publishing (OIDC): no npm token is stored anywhere.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # create the GitHub release
+  id-token: write # npm trusted publishing
+
+jobs:
+  release:
+    name: Publish ${{ github.ref_name }}
+    # macOS: the package is macOS-only ("os": ["darwin"]), so npm installs it only there.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24 # npm 11.5.1+ is needed for trusted publishing
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Tag matches package.json and the Claude Code plugin
+        run: |
+          node -e '
+            const tag = process.env.GITHUB_REF_NAME, v = tag.replace(/^v/, "");
+            const pkg = require("./package.json"), plugin = require("./.claude-plugin/plugin.json");
+            if (pkg.version !== v || plugin.version !== v) {
+              console.error(`Tag ${tag} does not match package.json (${pkg.version}) and .claude-plugin/plugin.json (${plugin.version}).`);
+              process.exit(1);
+            }
+          '
+      - name: Install
+        run: npm ci
+      - name: Build and test
+        run: npm test
+      - name: Build the Claude Desktop extension
+        run: node scripts/build-mcpb.mjs
+      - name: Publish to npm
+        run: npm publish
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          # Release notes: this version's section of CHANGELOG.md, or GitHub's generated notes.
+          node -e '
+            const v = process.argv[1], fs = require("fs");
+            const part = fs.readFileSync("CHANGELOG.md", "utf8").split(/^## /m).find((s) => s.startsWith(v + "\n"));
+            fs.writeFileSync("release-notes.md", part ? part.slice(v.length + 1).trim() + "\n" : "");
+          ' "$v"
+          if [ -s release-notes.md ]; then notes=(--notes-file release-notes.md); else notes=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" "build/apple-mail-mcp-$v.mcpb" --title "$GITHUB_REF_NAME" "${notes[@]}"

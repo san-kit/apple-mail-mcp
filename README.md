@@ -1026,6 +1026,14 @@ Over 2,000 automated tests run in a few seconds without Mail, plus two live suit
 
 CI (`.github/workflows/ci.yml`) builds and runs the unit and simulated-Mail tests on macOS and Linux with Node 20, 22 and 24. It also checks that the npm package contains only the built server.
 
+### Releasing
+
+1. Set the new version in `package.json` and `.claude-plugin/plugin.json` (a test checks they match), and add a section for it to `CHANGELOG.md`.
+2. Commit, tag and push: `git tag v1.2.3 && git push origin main --tags`.
+3. The Release workflow (`.github/workflows/release.yml`) checks that the tag matches the version, runs every test, publishes to npm and creates the GitHub release with the Claude Desktop extension attached.
+
+npm accepts the publish through [trusted publishing](https://docs.npmjs.com/trusted-publishers), so no npm token is stored in GitHub. It's set up once on npmjs.com: package **Settings → Trusted publishing → GitHub Actions**, with user `san-kit`, repository `apple-mail-mcp`, workflow `release.yml`, and **npm publish** allowed.
+
 ### Layout
 
 | Path | Contents |
@@ -1044,6 +1052,7 @@ CI (`.github/workflows/ci.yml`) builds and runs the unit and simulated-Mail test
 | `test/` | unit, simulated-Mail and live tests; `test/helpers/` has the simulation and harness |
 | `mcpb/`, `scripts/build-mcpb.mjs` | Claude Desktop extension |
 | `.claude-plugin/` | Claude Code plugin and marketplace |
+| `.github/workflows/` | CI (`ci.yml`) and releases to npm and GitHub (`release.yml`) |
 
 ## License
 
