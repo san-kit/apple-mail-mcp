@@ -538,8 +538,31 @@ for (const input of ["", ".", "..", "...", "   ", "/", " . ", null, undefined])
     assert.equal(safeFileName(input, "attachment-1"), "attachment-1");
   });
 
-test("safeFileName: long names are capped at 180 characters", () => {
-  assert.equal(safeFileName("a".repeat(300), "f").length, 180);
+test("safeFileName: long names are capped at 200 bytes", () => {
+  assert.equal(safeFileName("a".repeat(300), "f"), "a".repeat(200));
+});
+
+test("safeFileName: names within the cap are unchanged", () => {
+  const name = `${"a".repeat(196)}.pdf`;
+  assert.equal(safeFileName(name, "f"), name);
+});
+
+test("safeFileName: a capped name keeps its extension", () => {
+  assert.equal(safeFileName(`${"a".repeat(300)}.pdf`, "f"), `${"a".repeat(196)}.pdf`);
+});
+
+test("safeFileName: a long \"extension\" is not kept on its own", () => {
+  const out = safeFileName(`report.${"x".repeat(300)}`, "f");
+  assert.equal(out, `report.${"x".repeat(193)}`);
+});
+
+test("safeFileName: multi-byte names are capped in bytes (fits 255-byte file systems)", () => {
+  for (const unit of ["資料", "😀", "é"]) {
+    const out = safeFileName(`${unit.repeat(200)}.pdf`, "f");
+    assert.ok(Buffer.byteLength(out, "utf8") <= 200, `${unit}: ${Buffer.byteLength(out, "utf8")} bytes`);
+    assert.ok(out.endsWith(".pdf"), out);
+    assert.ok(out.isWellFormed());
+  }
 });
 
 test("safeFileName: capping never splits an emoji into a lone surrogate", () => {
@@ -552,7 +575,7 @@ test("safeFileName: capping never splits an emoji into a lone surrogate", () => 
 
 test("safeFileName: a capped long non-ASCII name can be written and found under the returned path", () => {
   const out = safeFileName(`${"資料".repeat(100)}.pdf`, "f");
-  assert.equal(out.length, 180);
+  assert.ok(out.endsWith(".pdf") && Buffer.byteLength(out, "utf8") <= 200);
   const d = fresh();
   const p = writeNewFile(d, out, "x");
   assert.deepEqual(readdirSync(d), [out]);

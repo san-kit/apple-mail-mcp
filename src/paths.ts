@@ -121,16 +121,41 @@ export function checkOutputDir(cfg: Config, dir: string | undefined): string {
   return rp;
 }
 
+/**
+ * File names are capped in UTF-8 bytes: most file systems (Linux, network shares,
+ * many external drives) allow 255 bytes per name, and writeNewFile may add " (2)".
+ */
+const MAX_NAME_BYTES = 200;
+const utf8Bytes = (s: string) => Buffer.byteLength(s, "utf8");
+
+/** The longest prefix of `s` within `max` UTF-8 bytes, never splitting a character. */
+function capBytes(s: string, max: number): string {
+  let out = "";
+  let n = 0;
+  for (const ch of s) {
+    n += utf8Bytes(ch);
+    if (n > max) break;
+    out += ch;
+  }
+  return out;
+}
+
 export function safeFileName(name: string, fallback: string): string {
-  // Separators become "_" (so "Q3/Q4 plan" keeps both parts and "../x" can't escape);
-  // the length cap counts characters, so an emoji is never cut in half.
+  // Separators become "_" (so "Q3/Q4 plan" keeps both parts and "../x" can't escape).
   const cleaned = String(name || "")
     .normalize("NFC")
     .replace(/^(\.{1,2}[/\\])+/, "")
     .replace(/[\u0000-\u001f\u007f/\\:]/g, "_")
     .replace(/^[.\s]+/, "")
     .trim();
-  const out = Array.from(cleaned).slice(0, 180).join("").trim();
+  let out = cleaned;
+  if (utf8Bytes(out) > MAX_NAME_BYTES) {
+    // Shorten the name, not the extension: "long report….pdf" still opens as a PDF.
+    const ext = extname(out);
+    const keep = ext.length > 1 && utf8Bytes(ext) <= 16 ? ext : "";
+    const stem = capBytes(out.slice(0, out.length - keep.length), MAX_NAME_BYTES - utf8Bytes(keep)).trim();
+    out = stem ? stem + keep : capBytes(out, MAX_NAME_BYTES).trim();
+  }
   return /[^_.\s]/.test(out) ? out : fallback; // nothing but "_" or dots left → use the fallback
 }
 
