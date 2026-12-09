@@ -2,20 +2,47 @@
   "name": "@san-kit/apple-mail-mcp",
   "version": "0.8.0",
   "description": "MCP server for Apple Mail on macOS: let AI apps (Claude, Cursor, OpenCode, VS Code\u2026) read, search, organize, draft and send email, with per-project access limits, confirmation popups and an audit log.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "apple-mail",
+    "mail",
+    "email",
+    "macos",
+    "claude",
+    "cursor",
+    "opencode"
+  ],
+  "homepage": "https://github.com/san-kit/apple-mail-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/san-kit/apple-mail-mcp/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/san-kit/apple-mail-mcp.git"
+  },
   "license": "MIT",
   "author": "san-kit",
   "type": "module",
   "bin": {
     "apple-mail-mcp": "dist/index.js"
   },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "README.md"
+  ],
   "scripts": {
     "build": "npm run clean && tsc",
     "clean": "rm -rf dist",
+    "prepare": "npm run build",
     "start": "node dist/index.js",
     "dev": "tsc --watch",
     "test": "npm run build && node --test test/unit/ test/fake/",
     "test:mail": "npm run build && node test/integration.mjs",
     "call": "node scripts/call.mjs",
+    "prepublishOnly": "npm run clean && npm test",
     "test:unit": "node --test test/unit/",
     "test:fake": "node --test test/fake/",
     "test:accounts": "npm run build && node test/accounts.mjs"
@@ -26,6 +53,9 @@
   "os": [
     "darwin"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.5.0",
     "mailparser": "^3.15.2",
