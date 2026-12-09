@@ -39,12 +39,12 @@
     "prepare": "npm run build",
     "start": "node dist/index.js",
     "dev": "tsc --watch",
-    "test": "npm run build && node --test test/unit/ test/fake/",
+    "test": "npm run build && node --test test/unit/*.test.mjs test/fake/*.test.mjs",
     "test:mail": "npm run build && node test/integration.mjs",
     "call": "node scripts/call.mjs",
     "prepublishOnly": "npm run clean && npm test",
-    "test:unit": "node --test test/unit/",
-    "test:fake": "node --test test/fake/",
+    "test:unit": "node --test test/unit/*.test.mjs",
+    "test:fake": "node --test test/fake/*.test.mjs",
     "test:accounts": "npm run build && node test/accounts.mjs"
   },
   "engines": {
