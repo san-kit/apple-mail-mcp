@@ -129,9 +129,8 @@ export class Message {
     const lines = this.headerList().map((x) => `${x.name}: ${x.content}`);
     lines.push("MIME-Version: 1.0");
     const parts = [];
-    parts.push(
-      `Content-Type: text/plain; charset=utf-8\r\n\r\n${this.content}`,
-    );
+    const textPart = `Content-Type: text/plain; charset=utf-8\r\n\r\n${this.content}`;
+    let htmlPart = null;
     const inl = this.attachments.filter((x) => x.inSource && x.inline);
     if (this.html && inl.length) {
       // Embedded images: multipart/related { html, inline parts with Content-ID }, as Mail writes them.
@@ -144,11 +143,13 @@ export class Message {
             `Content-Type: ${a.mimeType}; name="${a.name}"\r\nContent-Disposition: inline; filename="${a.name}"\r\nContent-ID: <${a.name}>\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(a.data).toString("base64")}`,
         ),
       );
-      parts.push(
-        `Content-Type: multipart/related; boundary="${b2}"\r\n\r\n${rel.map((p) => `--${b2}\r\n${p}\r\n`).join("")}--${b2}--`,
-      );
-    } else if (this.html)
-      parts.push(`Content-Type: text/html; charset=utf-8\r\n\r\n${this.html}`);
+      htmlPart = `Content-Type: multipart/related; boundary="${b2}"\r\n\r\n${rel.map((p) => `--${b2}\r\n${p}\r\n`).join("")}--${b2}--`;
+    } else if (this.html) htmlPart = `Content-Type: text/html; charset=utf-8\r\n\r\n${this.html}`;
+    // Text and HTML versions of one body are alternatives (multipart/alternative), as in real mail.
+    if (htmlPart) {
+      const b3 = `b3-${this.id}`;
+      parts.push(`Content-Type: multipart/alternative; boundary="${b3}"\r\n\r\n--${b3}\r\n${textPart}\r\n--${b3}\r\n${htmlPart}\r\n--${b3}--`);
+    } else parts.push(textPart);
     for (const a of this.attachments.filter(
       (x) => x.inSource && !(x.inline && this.html),
     ))

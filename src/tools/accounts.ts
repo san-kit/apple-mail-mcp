@@ -275,9 +275,9 @@ for (var i = 0; i < args.changes.length; i++) {
   var c = args.changes[i];
   if (args.imapOnly.indexOf(c.name) >= 0 && !imap) { errors[c.name] = 'Only IMAP and iCloud accounts have this setting (this account is ' + (type || 'another type') + ').'; continue; }
   if (args.popOnly.indexOf(c.name) >= 0 && type !== 'pop') { errors[c.name] = 'Only POP accounts have this setting (this account is ' + (type || 'another type') + ').'; continue; }
-  try { a[c.prop] = c.value; done.push(c.name); } catch (e) { errors[c.name] = e.message; }
+  try { a[c.prop] = c.value; done.push(c.name); } catch (e) { down(e); errors[c.name] = e.message; }
 }
-if (args.smtp) { try { a.deliveryAccount = Mail.smtpServers.byName(args.smtp); done.push('smtp_server'); } catch (e) { errors.smtp_server = e.message; } }
+if (args.smtp) { try { a.deliveryAccount = Mail.smtpServers.byName(args.smtp); done.push('smtp_server'); } catch (e) { down(e); errors.smtp_server = e.message; } }
 return { account: a.name(), updated: done, errors: errors };`,
         { account, changes, smtp: smtp_server ?? null, imapOnly: IMAP_ONLY, popOnly: POP_ONLY },
       );
@@ -367,7 +367,7 @@ return o;`,
       const data = await jxa<{ updated: string[]; errors: Record<string, string> }>(
         `
 var done = [], errors = {};
-for (var i = 0; i < args.changes.length; i++) { var c = args.changes[i]; try { Mail[c.prop] = c.value; done.push(c.name); } catch (e) { errors[c.name] = e.message; } }
+for (var i = 0; i < args.changes.length; i++) { var c = args.changes[i]; try { Mail[c.prop] = c.value; done.push(c.name); } catch (e) { down(e); errors[c.name] = e.message; } }
 return { updated: done, errors: errors };`,
         { changes },
       );

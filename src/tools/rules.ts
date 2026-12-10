@@ -426,10 +426,10 @@ end run`,
 var old = findRule(args.old), nw = findRule(args.tmp);
 var mvm = safe(function () { return old.moveMessage(); }); if (mvm) nw.moveMessage = mvm;
 var cpm = safe(function () { return old.copyMessage(); }); if (cpm) nw.copyMessage = cpm;
-var scr = safe(function () { return old.runScript(); }); if (scr) { try { nw.runScript = scr; } catch (e) {} }
+var scr = safe(function () { return old.runScript(); }); if (scr) { try { nw.runScript = scr; } catch (e) { down(e); } }
 ['allConditionsMustBeMet', 'colorMessage', 'highlightTextUsingColor', 'deleteMessage', 'forwardText', 'forwardMessage', 'markFlagIndex', 'markFlagged', 'markRead', 'playSound', 'redirectMessage', 'replyText', 'stopEvaluatingRules', 'shouldCopyMessage', 'shouldMoveMessage'].forEach(function (p) {
   var v = safe(function () { return old[p](); });
-  if (v !== null) { try { nw[p] = v; } catch (e) {} }
+  if (v !== null) { try { nw[p] = v; } catch (e) { down(e); } }
 });
 var wasEnabled = old.enabled(), a = args.a, en = a.enabled;
 delete a.enabled;

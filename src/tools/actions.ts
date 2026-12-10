@@ -44,7 +44,7 @@ function transfer(refs, destFor, copy) {
       var mid = safe(function () { return g.m.messageId(); }), oldId = g.m.id();
       if (copy) Mail.duplicate(g.m, { to: dest.mb }); else Mail.move(g.m, { to: dest.mb });
       pending.push({ from: refs[i], mid: mid, dest: dest, src: g.r, oldId: oldId, verify: !!mid && riskyFolder(dest) });
-    } catch (e) { results.push({ from: refs[i], error: e.message }); }
+    } catch (e) { down(e); results.push({ from: refs[i], error: e.message }); }
   }
   // Outlook/Exchange custom folders: the server may undo a move a few seconds later.
   function riskyFolder(d) {
@@ -206,7 +206,7 @@ for (var i = 0; i < args.refs.length; i++) {
     if (c.bg) m.backgroundColor = c.bg;
     if (c.junk === true || c.junk === false) m.junkMailStatus = c.junk;
     res.updated++;
-  } catch (e) { res.errors.push({ message: args.refs[i], error: e.message }); }
+  } catch (e) { down(e); res.errors.push({ message: args.refs[i], error: e.message }); }
 }
 return res;`,
             { refs: t.refs, c: changes },
@@ -329,7 +329,7 @@ return transfer(args.refs, function (g) {
         run: (t) =>
           jxa(
             `${TRANSFER}
-for (var i = 0; i < args.refs.length; i++) { try { getMsg(args.refs[i]).m.junkMailStatus = args.junk; } catch (e) {} }
+for (var i = 0; i < args.refs.length; i++) { try { getMsg(args.refs[i]).m.junkMailStatus = args.junk; } catch (e) { down(e); } }
 if (!args.move) return { marked: args.refs.length, junk: args.junk };
 return transfer(args.refs, function (g) {
   if (!g.account) fail('On My Mac messages have no Junk/Inbox mailbox.');
@@ -376,7 +376,7 @@ for (var i = 0; i < args.refs.length; i++) {
     Mail.delete(g.m); res.moved_to_trash++; doneRefs[rk] = 1;
     if (g.account) (gone[g.account] = gone[g.account] || []).push(gid);
     if (mid && g.account) (mids[g.account] = mids[g.account] || []).push(mid);
-  } catch (e) { res.errors.push({ message: args.refs[i], error: e.message }); }
+  } catch (e) { down(e); res.errors.push({ message: args.refs[i], error: e.message }); }
 }
 // Gmail: also remove other server copies of the same emails (labels, old draft versions).
 var extra = 0;

@@ -39,7 +39,7 @@ function describe(acct) {
   var paths = scopePaths(acct), scope = acct || Mail, out = [];
   for (var i = 0; i < paths.length; i++) {
     var mb = scope.mailboxes.byName(paths[i]), o = { path: paths[i] };
-    if (addressScoped()) { var c = mailboxCounts(mb); o.unread = c.unread; if (args.counts) o.total = c.total; }
+    if (addressScoped()) { var c = mailboxCounts(mb, { total: !!args.counts }); o.unread = c.unread; if (args.counts) o.total = c.total; }
     else { o.unread = safe(function () { return mb.unreadCount(); }, 0); if (args.counts) o.total = safe(function () { return mb.messages.length; }, null); }
     if (args.onlyUnread && !o.unread) continue;
     out.push(o);
@@ -135,14 +135,16 @@ if (!mailboxPermitted(r.account, np)) fail('The new name would move it outside t
 if (exists((r.account ? Mail.accounts.byName(r.account) : Mail).mailboxes.byName(np))) fail('A mailbox named "' + np + '" already exists' + (r.account ? ' in ' + r.account : '') + '; pick another name.');
 r.mb.name = args.name;
 var out = { account: r.account, old_path: r.path, new_path: np };
-if (r.account && FOLDER_SYNC_RISK.indexOf(String(safe(function () { return Mail.accounts.byName(r.account).accountType(); }, ''))) >= 0) {
-  // Outlook can undo a scripted rename a few seconds later: watch for it.
-  var acct = Mail.accounts.byName(r.account);
-  for (var i = 0; i < 6; i++) {
+if (r.account) {
+  // The server can undo a scripted rename a few seconds later (Outlook often; seen with Gmail
+  // too): watch for it, longer for Outlook/Exchange.
+  var acct = Mail.accounts.byName(r.account), risky = FOLDER_SYNC_RISK.indexOf(String(safe(function () { return acct.accountType(); }, ''))) >= 0;
+  for (var i = 0; i < (risky ? 6 : 3); i++) {
     delay(1);
-    if (!exists(acct.mailboxes.byName(np)) && exists(acct.mailboxes.byName(r.path))) fail('The server undid the rename: the mailbox is still called "' + r.path + '". Outlook/Exchange accounts may not accept renames by script; rename it in Mail or on the web.');
+    if (!exists(acct.mailboxes.byName(np)) && exists(acct.mailboxes.byName(r.path)))
+      fail('The server undid the rename: the mailbox is still called "' + r.path + '". ' + (risky ? 'Outlook/Exchange accounts may not accept renames by script; rename it in Mail or on the web.' : 'Try again, or rename it in Mail.'));
   }
-  out.note = FOLDER_NOTE;
+  if (risky) out.note = FOLDER_NOTE;
 }
 return out;`,
         { account: account ?? null, mailbox, name: new_name },
@@ -176,7 +178,7 @@ function isTrash(t) {
   if (t.account) { var tr = specialMailbox('trash', Mail.accounts.byName(t.account)); return !!tr && tr.path === t.path; }
   return /^(Deleted Messages|Trash)$/i.test(t.path);
 }
-for (var i = 0; i < targets.length; i++) out.push({ account: targets[i].account, mailbox: targets[i].path, total: mailboxCounts(targets[i].mb).total, trash: isTrash(targets[i]) });
+for (var i = 0; i < targets.length; i++) out.push({ account: targets[i].account, mailbox: targets[i].path, total: mailboxCounts(targets[i].mb, { total: true }).total, trash: isTrash(targets[i]) });
 return { targets: out };`,
         args,
       );
@@ -198,7 +200,7 @@ return { targets: out };`,
 var targets = concreteMailboxes(resolveMailbox(args.account, args.mailbox)), out = [];
 for (var i = 0; i < targets.length; i++) {
   var t = targets[i], v = visibleSpec(t.mb, null), moved = 0;
-  for (var j = 0; j < v.ids.length; j++) { if (!v.mask[j]) continue; try { Mail.delete(t.mb.messages.byId(v.ids[j])); moved++; } catch (e) {} }
+  for (var j = 0; j < v.ids.length; j++) { if (!v.mask[j]) continue; try { Mail.delete(t.mb.messages.byId(v.ids[j])); moved++; } catch (e) { down(e); } }
   out.push({ account: t.account, mailbox: t.path, moved_to_trash: moved, remaining: safe(function () { return t.mb.messages.length; }, 0) });
 }
 return out;`,

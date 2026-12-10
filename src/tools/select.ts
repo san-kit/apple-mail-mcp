@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { jxa } from "../osa.js";
+import { candidateRows, scanBodies, splitBody, summariesOf } from "./text.js";
 import {
   accountArg,
   type Env,
@@ -110,20 +111,35 @@ return { refs: refs, total: refs.length, sample: sample };`,
       throw new Error(
         "where needs a mailbox or at least one filter (refusing to select every message).",
       );
-    res = await jxa<Targets>(
-      `
+    const { base, body } = splitBody(f);
+    if (body) {
+      // Body text is checked by the server, one short Mail request per email, and completely:
+      // a bulk change has to see every match (dry runs and expected_count depend on it).
+      const r = await scanBodies(await candidateRows(w, base), body, Infinity, Infinity);
+      res = {
+        refs: r.matches.slice(0, max + 1).map(({ account, mailbox, id }) => ({ account, mailbox, id })),
+        total: r.matches.length,
+        sample: await summariesOf(r.matches.slice(0, 20)),
+      };
+    } else {
+      // A message is looked up only when a per-message filter or the sample needs it.
+      res = await jxa<Targets>(
+        `
 var entries = collect(whereTargets(args.w), args.f), refs = [], sample = [], post = needsPost(args.f), total = 0;
 for (var i = 0; i < entries.length; i++) {
-  var e = entries[i], m = e.t.mb.messages.byId(e.id);
+  var e = entries[i];
+  if (!entryVisible(e)) continue;
+  var m = post || sample.length < 20 ? e.t.mb.messages.byId(e.id) : null;
   if (post && !postMatch(m, args.f)) continue;
-  if (sample.length < 20) { var row = summarizeIfThere(m, e.t.account, e.t.path); if (!row) continue; sample.push(row); }
+  if (sample.length < 20) { var row = bulkRow(e) || summarizeIfThere(m, e.t.account, e.t.path); if (!row) continue; sample.push(row); }
   total++;
   if (refs.length <= args.max) refs.push({ account: e.t.account, mailbox: e.t.path, id: e.id });
 }
 return { refs: refs, total: total, sample: sample };`,
-      { w, f, max },
-      { timeoutMs: 600_000 },
-    );
+        { w, f, max },
+        { timeoutMs: 600_000 },
+      );
+    }
   }
   if (a.expected_count !== undefined && res.total !== a.expected_count)
     throw new Error(

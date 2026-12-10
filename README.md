@@ -793,15 +793,15 @@ Which tools the AI sees depends on your [permissions](#apple_mail_permissions). 
 
 ### Reading and searching
 
-| Tool                    | What it does                                                                                                                                                                         | Needs |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
-| `list_messages`         | Messages in a mailbox (default: all inboxes), newest first, with filters and paging.                                                                                                 | read  |
-| `search_messages`       | Searches all mailboxes, or one account or mailbox, by text, sender, recipient, subject, body, date, unread, flag (color), attachments or replied. Skips Trash and Junk unless asked. | read  |
-| `get_message`           | A full message: sender, recipients, dates, flags, attachment list, and the body as text or HTML, paged for long emails. Can mark it read (with `organize`).                          | read  |
-| `get_thread`            | Every message in the same conversation, including your replies from Sent, oldest first.                                                                                              | read  |
-| `get_selected_messages` | The message(s) you have selected in Mail, so you can say "this email".                                                                                                               | read  |
-| `list_attachments`      | Attachment names, types, sizes and download state.                                                                                                                                   | read  |
-| `get_message_source`    | The raw source of a message (all headers and MIME parts), or saves it as an `.eml` file.                                                                                             | read  |
+| Tool                    | What it does                                                                                                                                                                                                                                 | Needs |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `list_messages`         | Messages in a mailbox (default: all inboxes), newest first, with filters and paging.                                                                                                                                                         | read  |
+| `search_messages`       | Searches all mailboxes, or one account or mailbox, by text, sender, recipient, subject, body, date, unread, flag (color), attachments or replied. Skips Trash and Junk unless asked. Body searches stop after 25 s and say how far they got. | read  |
+| `get_message`           | A full message: sender, recipients, dates, flags, attachment list, and the body as text or HTML, paged for long emails. Can mark it read (with `organize`).                                                                                  | read  |
+| `get_thread`            | Every message in the same conversation, including your replies from Sent, oldest first.                                                                                                                                                      | read  |
+| `get_selected_messages` | The message(s) you have selected in Mail, so you can say "this email".                                                                                                                                                                       | read  |
+| `list_attachments`      | Attachment names, types, sizes and download state.                                                                                                                                                                                           | read  |
+| `get_message_source`    | The raw source of a message (all headers and MIME parts), or saves it as an `.eml` file.                                                                                                                                                     | read  |
 
 ### Insights
 
@@ -934,6 +934,8 @@ If your app can't show popups, a send is saved to Drafts instead, so you can sen
 | Writing with Markdown formatting | The same, for about half a second (Mail applies the formatting while the panel is up) |
 | `action: "open"`, `show_in_mail`, `redirect_message` | Mail shows the window, on purpose |
 
+Mail answers automation requests on the same thread that draws its window, so a request that takes long freezes the window (the spinning wheel). The server keeps every request to Mail short: it never asks Mail to render an email's text (it reads the raw message and extracts the text itself), checks address limits one email at a time only where needed, and stops body searches after 25 seconds with a note on how far it got. Reading, searching and organizing keep Mail responsive, even with address limits and large mailboxes.
+
 Mail shows a window whenever an email is created by automation; that's how Mail works. The server closes it as soon as the email is saved or sent, so nothing stays open. While the panel is up, Mail has keyboard focus for that moment.
 
 If even a brief flash is too much, leave writing off: `APPLE_MAIL_PERMISSIONS=organize`.
@@ -970,7 +972,9 @@ If even a brief flash is too much, leave writing off: `APPLE_MAIL_PERMISSIONS=or
 
 **Sends end up in Drafts.** Your AI app can't show confirmation popups. Use an app that supports them, or (carefully) remove `send` from `APPLE_MAIL_CONFIRM`.
 
-**Calls time out on huge mailboxes.** Narrow the search (date range, one mailbox) or raise `APPLE_MAIL_TIMEOUT_MS`. Body search is slow on very large mailboxes.
+**Calls time out on huge mailboxes.** Narrow the search (date range, one mailbox) or raise `APPLE_MAIL_TIMEOUT_MS`.
+
+**A body search says "Checked the text of N of M emails".** Body searches read each email's text, so they stop after 25 seconds to keep Mail responsive. Narrow the search (account, mailbox, dates), or continue with the `before` date the note gives.
 
 **Changes in settings don't take effect.** Restart or reload your AI app. The server reads its settings once at start.
 
@@ -988,6 +992,11 @@ These come from Apple Mail's scripting interface:
 - **Outlook / Exchange** may undo moves into folders created by script, and renames. The server detects this and says so (see [Account types](#account-types-gmail-outlook-icloud)).
 - **Keyboard focus.** While Mail's compose panel flashes, Mail has keyboard focus for that fraction of a second.
 - **`send_draft`** rebuilds the draft, so rich formatting of a saved draft isn't kept.
+- **Emails Mail hasn't downloaded yet.** Reading such an email (its text, a preview, a body search) makes Mail fetch it from the server first, which can freeze Mail for a few seconds on a slow connection. Accounts whose `message_caching` is "all messages and their attachments" (see `update_account`) keep everything offline and avoid this.
+- **The first request to a very large mailbox can be slow.** Mail loads a mailbox from its database the first time it's read after a while: for a 20,000-message mailbox that first read can freeze Mail for 2–3 seconds; later reads take about half a second.
+- **Very large mailboxes with an address limit.** In mailboxes over 2,000 messages, emails are checked against the limit one by one, only as far as needed. Lists and searches then may leave out the total (they still say whether there is more), and folder counts that would need thousands of checks are shown as unknown.
+- **Body searches are time-limited.** They read each email's text, so they stop after 25 seconds (newest emails first) and say how far they got; narrow the search to go further. Bulk changes with a body filter check every email.
+- **Emails over 5 MB:** `get_message` returns their text but not their HTML (use `get_message_source` or `save_attachments`).
 - **Insights are heuristics.** `get_needs_response` and `get_awaiting_reply` are good guesses, not guarantees.
 
 ## Development

@@ -8,6 +8,7 @@ import { encodeRuns, markdownToRich, type RichText } from "../markdown.js";
 import { applescript, jxa, MailError } from "../osa.js";
 import { checkAttachment, safeFileName, writeNewFile } from "../paths.js";
 import { extractAttachments } from "./attachments.js";
+import { type MsgRef, textsOf } from "./text.js";
 import {
   addressList,
   allAddresses,
@@ -85,7 +86,7 @@ async function stageAttachments(message: unknown): Promise<{ files: string[]; di
       `var m = getMsg(args.message).m, atts = safe(function () { return m.mailAttachments(); }, []), out = [];
 for (var i = 0; i < args.targets.length; i++) {
   var t = args.targets[i], ok = false;
-  for (var j = 0; j < atts.length && !ok; j++) if (lc(atts[j].name()) === lc(t.name)) { try { Mail.save(atts[j], { in: Path(t.path) }); ok = true; } catch (e) {} }
+  for (var j = 0; j < atts.length && !ok; j++) if (lc(atts[j].name()) === lc(t.name)) { try { Mail.save(atts[j], { in: Path(t.path) }); ok = true; } catch (e) { down(e); } }
   out.push({ path: t.path, ok: ok });
 }
 return out;`,
@@ -621,9 +622,8 @@ if (!/^\\s*re\\s*:/i.test(subj)) subj = 'Re: ' + subj;
 var quote = '';
 if (args.quote) {
   var who = safe(function () { return m.sender(); }, ''), when = safe(function () { return m.dateSent(); });
-  var text = clip(String(safe(function () { return m.content(); }, '')).replace(/\\r\\n?/g, '\\n'), 30000);
   var whenStr = when ? safe(function () { return when.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }); }, String(when)) : '';
-  quote = '\\n\\nOn ' + whenStr + ', ' + who + ' wrote:\\n\\n' + text.split('\\n').map(function (l) { return l ? '> ' + l : '>'; }).join('\\n');
+  quote = '\\n\\nOn ' + whenStr + ', ' + who + ' wrote:\\n\\n';
 }
 var sender = args.from ? senderWithName(args.from) : ownSenderFor(g);
 return { to: to, cc: cc, subject: subj, quote: quote, sender: sender };`,
@@ -634,6 +634,11 @@ return { to: to, cc: cc, subject: subj, quote: quote, sender: sender };`,
           from: a.from ?? null,
         },
       );
+      // The quoted text comes from the raw source: Mail's rendered text freezes its window.
+      if (pv.quote) {
+        const [text] = await textsOf([a.message as MsgRef]);
+        pv.quote += (text ?? "").slice(0, 30_000).split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n");
+      }
       const rcpt: Rcpt = {
         to: pv.to.map((x) => ({ address: x })),
         cc: [...pv.cc.map((x) => ({ address: x })), ...extra.cc],
@@ -760,9 +765,10 @@ var hdr = '\\n\\n---------- Forwarded message ----------\\nFrom: ' + safe(functi
   '\\nTo: ' + recips(m.toRecipients).join(', ') + '\\n\\n';
 var subj = String(safe(function () { return m.subject(); }, ''));
 if (!/^\\s*(fwd?|fw)\\s*:/i.test(subj)) subj = 'Fwd: ' + subj;
-return { subject: subj, sender: args.from ? senderWithName(args.from) : ownSenderFor(g), attachments: safe(function () { return m.mailAttachments.name(); }, []), forwarded: hdr + clip(String(safe(function () { return m.content(); }, '')), 100000) };`,
+return { subject: subj, sender: args.from ? senderWithName(args.from) : ownSenderFor(g), attachments: safe(function () { return m.mailAttachments.name(); }, []), forwarded: hdr };`,
         { message: a.message, from: a.from ?? null },
       );
+      pv.forwarded += ((await textsOf([a.message as MsgRef]))[0] ?? "").slice(0, 100_000);
       const g = await gateSend(
         env,
         ctx,
@@ -1092,6 +1098,8 @@ var m = getMsg(args.message).m;
 return { subject: safe(function () { return m.subject(); }, ''), sender: safe(function () { return m.sender(); }, ''), content: String(safe(function () { return m.content(); }, '')), rcpt: { to: recipObjs(m.toRecipients), cc: recipObjs(m.ccRecipients), bcc: recipObjs(m.bccRecipients) }, attachments: safe(function () { return m.mailAttachments.name(); }, []) };`,
         { message: a.message },
       );
+      // The draft's text as Mail has it: one short draft renders quickly, and it is exactly
+      // what the user wrote (a draft's raw source can hold the text only as HTML).
       const requested = (a.action ?? (canSend ? "send" : "open")) as Action;
       const g = await gateSend(
         env,

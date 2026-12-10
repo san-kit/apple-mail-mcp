@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { jxa } from "../osa.js";
+import { textsOf } from "./text.js";
 import {
   addrOf,
   NEEDS_RESPONSE_THRESHOLD,
@@ -292,24 +293,10 @@ return { rows: out.slice(0, 300), mine: mine.map(lc) };`,
       let bodiesRead = 0;
       if (a.analyze_body !== false && candidates.length) {
         const wanted = candidates.slice(0, 40);
-        const bodies = await jxa<Array<string | null>>(
-          `
-var t0 = Date.now(), out = [];
-for (var i = 0; i < args.refs.length; i++) {
-  if (Date.now() - t0 > 25000) { out.push(null); continue; }
-  var r = args.refs[i];
-  out.push(clip(safe(function () { return Mail.accounts.byName(r.account).mailboxes.byName(r.mailbox).messages.byId(r.id).content(); }, ''), 3000));
-}
-return out;`,
-          {
-            refs: wanted.map((m) => ({
-              account: m.account,
-              mailbox: m.mailbox,
-              id: m.id,
-            })),
-          },
-          { timeoutMs: 120_000 },
-        );
+        // Text from the raw source (Mail's rendered text would freeze its window per email).
+        const bodies = (
+          await textsOf(wanted.map((m) => ({ account: m.account, mailbox: m.mailbox, id: m.id })))
+        ).map((t) => (t === null ? null : t.slice(0, 3000)));
         bodies.forEach((b, i) => {
           if (b !== null) {
             wanted[i].body = b;

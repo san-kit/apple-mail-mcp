@@ -52,6 +52,12 @@ export function withSignal<T>(
 
 let timeoutMs = 180_000;
 let policyJson = "null";
+let preludeLimits: Record<string, number> | null = null;
+
+/** Test hook: override the script library's size limits (scanMax, recipientListsMax, messageIdListsMax, whoseFallbackMax, countCheckMax). */
+export function setPreludeLimits(limits: Record<string, number> | null) {
+  preludeLimits = limits;
+}
 
 /** Configure the runner once at startup. The policy is embedded in every script as a JSON literal. */
 export function configureRunner(opts: { timeoutMs: number; policy: unknown }) {
@@ -254,7 +260,7 @@ export async function jxa<T = any>(
     writeFileSync(argFile, json, { mode: 0o600 });
     json = JSON.stringify({ __file: argFile });
   }
-  const script = `var POLICY = ${policyJson};
+  const script = `var POLICY = ${policyJson};${preludeLimits === null ? "" : `\nvar PRELUDE_LIMITS = ${JSON.stringify(preludeLimits)};`}
 ${PRELUDE}
 function run(argv) {
   var __args = JSON.parse(argv[0]);

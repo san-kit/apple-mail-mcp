@@ -110,7 +110,7 @@ for (var i = 0; i < args.targets.length; i++) {
   for (var j = 0; j < atts.length; j++) if (lc(atts[j].name()) === lc(t.name)) { found = atts[j]; break; }
   if (!found) { out.push({ name: t.name, path: t.path, error: 'no attachment with this name' }); continue; }
   try { Mail.save(found, { in: Path(t.path) }); out.push({ name: t.name, path: t.path }); }
-  catch (e) { out.push({ name: t.name, path: t.path, error: e.message }); }
+  catch (e) { down(e); out.push({ name: t.name, path: t.path, error: e.message }); }
 }
 return out;`,
           { message: a.message, targets },

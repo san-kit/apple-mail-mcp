@@ -3,6 +3,7 @@ import { z } from "zod";
 import { jxa } from "../osa.js";
 import { checkOutputDir, safeFileName, writeNewFile } from "../paths.js";
 import { openMessages, selectInViewer } from "../viewer.js";
+import { addPreviews, bodySearchBudget, candidateRows, MAX_SOURCE_BYTES, scanBodies, splitBody, summariesOf, textOfSource, textsOf } from "./text.js";
 import {
   accountArg,
   defineTool,
@@ -46,6 +47,38 @@ const paging = {
     .describe("Sort oldest first (default newest first)"),
 };
 
+/**
+ * Search with a body-text condition: Mail lists the candidates for the rest of the filter,
+ * the server checks their text (newest first) until it has a page or the time is up.
+ */
+async function bodySearch(
+  w: Record<string, unknown>,
+  f: Record<string, unknown>,
+  offset: number,
+  limit: number,
+  preview: number,
+) {
+  const { base, body } = splitBody(f);
+  const rows = await candidateRows(w, base);
+  const budget = bodySearchBudget();
+  const r = await scanBodies(rows, body!, offset + limit + 1, budget);
+  const messages = await summariesOf(r.matches.slice(offset, offset + limit));
+  await addPreviews(messages, preview);
+  const out: Record<string, unknown> = {
+    messages,
+    offset,
+    has_more: r.matches.length > offset + limit || !r.complete,
+    body_search: { checked: r.checked, candidates: rows.length },
+  };
+  if (r.complete) out.total = r.matches.length;
+  else if (r.matches.length <= offset + limit && r.checked < rows.length) {
+    const last = new Date(rows[r.checked - 1]?.date ?? Date.now()).toISOString();
+    const more = f.oldest_first ? `since: "${last}"` : `before: "${last}"`;
+    out.note = `Checked the text of ${r.checked} of ${rows.length} emails (${f.oldest_first ? "oldest" : "newest"} first) within ${Math.round(budget / 1000)} s, so Mail stays responsive. To look further, narrow the search (account, mailbox, dates) or search again with ${more}.`;
+  }
+  return out;
+}
+
 const MESSAGE_DETAIL = `
 var g = getMsg(args.message), m = g.m;
 var o = summarize(m, g.account, g.mailbox, { recipients: true });
@@ -62,9 +95,8 @@ var bg = safe(function () { return m.backgroundColor(); }); if (bg && bg !== 'no
 o.attachments = safe(function () { return m.mailAttachments(); }, []).map(function (a) {
   return { name: safe(function () { return a.name(); }), mime_type: safe(function () { return a.mimeType(); }), size: safe(function () { return a.fileSize(); }), downloaded: safe(function () { return a.downloaded(); }) };
 });
-if (args.text) o.body = String(safe(function () { return m.content(); }, ''));
 if (args.headers) o.headers = safe(function () { return m.allHeaders(); }, '');
-if (args.source) o.__source = safe(function () { return m.source(); }, '');
+if (args.source) { if ((o.size || 0) > args.max_source) o.__text = String(safe(function () { return m.content(); }, '')); else o.__source = safe(function () { return m.source(); }, ''); }
 if (args.mark_read) m.readStatus = true;
 return o;`;
 
@@ -111,7 +143,7 @@ for (var i = 0; i < names.length; i++) {
   if (ib && mailboxPermitted(names[i], ib.path)) {
     inboxes.push(ib);
     o.inbox = ib.path;
-    var cnt = mailboxCounts(ib.mb);
+    var cnt = mailboxCounts(ib.mb, { total: true, flagged: true });
     o.inbox_total = cnt.total;
     o.inbox_unread = cnt.unread;
     o.inbox_flagged = cnt.flagged !== undefined ? cnt.flagged : safe(function () { return ib.mb.messages.whose({ flaggedStatus: true }).id().length; }, 0);
@@ -146,32 +178,32 @@ return { accounts: accts, total_unread_in_inboxes: accts.reduce(function (n, x) 
     }),
     handler: async (a) => {
       const f = pickFilters(a);
-      return {
-        data: await jxa(
+      if (splitBody(f).body)
+        return {
+          data: await bodySearch(
+            { account: a.account ?? null, mailbox: a.mailbox ?? "inbox" },
+            f,
+            a.offset ?? 0,
+            a.limit ?? 25,
+            a.preview_chars ?? 0,
+          ),
+        };
+      const data = await jxa<any>(
           `
 var targets = concreteMailboxes(resolveMailbox(args.account, args.mailbox || 'inbox'));
-var f = args.f, sumOpts = { preview: args.preview };
-if (targets.length === 1 && !buildWhose(f) && !needsPost(f) && !f.oldest_first && !addressScoped()) {
-  var t = targets[0], n = t.mb.messages.length;
-  if (n > 3000) {
-    var res = [];
-    for (var i = args.offset; i < Math.min(n, args.offset + args.limit); i++) { var row = summarizeIfThere(t.mb.messages[i], t.account, t.path, sumOpts); if (row) res.push(row); }
-    res.sort(function (x, y) { return (y.date || '').localeCompare(x.date || ''); });
-    return { messages: res, offset: args.offset, total: n, has_more: args.offset + res.length < n, note: 'Large mailbox: listed in Mail order (normally newest first).' };
-  }
-}
-return pageOf(collect(targets, f), f, args.offset, args.limit, sumOpts);`,
+var f = args.f;
+return pageOf(collect(targets, f), f, args.offset, args.limit, {});`,
           {
             account: a.account ?? null,
             mailbox: a.mailbox ?? null,
             f,
             offset: a.offset ?? 0,
             limit: a.limit ?? 25,
-            preview: a.preview_chars ?? 0,
           },
           { timeoutMs: 600_000 },
-        ),
-      };
+        );
+      await addPreviews(data.messages, a.preview_chars ?? 0);
+      return { data };
     },
   });
 
@@ -197,27 +229,26 @@ return pageOf(collect(targets, f), f, args.offset, args.limit, sumOpts);`,
         throw new Error(
           "Give at least one search criterion (query, from, subject, body, since…). To browse, use list_messages.",
         );
-      return {
-        data: await jxa(
-          `
-var targets = whereTargets({ account: args.account, mailbox: args.mailbox, include_trash: args.trash, include_junk: args.junk });
+      const w = {
+        account: a.account ?? null,
+        mailbox: a.mailbox ?? null,
+        include_trash: !!a.include_trash,
+        include_junk: !!a.include_junk,
+      };
+      if (splitBody(f).body)
+        return { data: await bodySearch(w, f, a.offset ?? 0, a.limit ?? 25, a.preview_chars ?? 0) };
+      const data = await jxa<any>(
+        `
+var targets = whereTargets(args.w);
 // collect() counts Gmail label copies (INBOX + Important + All Mail…) once.
-var out = pageOf(collect(targets, args.f), args.f, args.offset, args.limit, { preview: args.preview });
+var out = pageOf(collect(targets, args.f), args.f, args.offset, args.limit, {});
 out.searched_mailboxes = targets.length;
 return out;`,
-          {
-            account: a.account ?? null,
-            mailbox: a.mailbox ?? null,
-            trash: !!a.include_trash,
-            junk: !!a.include_junk,
-            f,
-            offset: a.offset ?? 0,
-            limit: a.limit ?? 25,
-            preview: a.preview_chars ?? 0,
-          },
-          { timeoutMs: 600_000 },
-        ),
-      };
+        { w, f, offset: a.offset ?? 0, limit: a.limit ?? 25 },
+        { timeoutMs: 600_000 },
+      );
+      await addPreviews(data.messages, a.preview_chars ?? 0);
+      return { data };
     },
   });
 
@@ -266,22 +297,34 @@ return out;`,
       const off = a.body_offset ?? 0;
       const wantHtml = format === "html" || format === "both";
       const markRead = canOrganize && !!(a as any).mark_read;
+      const wantText = format === "text" || format === "both";
       const o = await jxa<Record<string, any>>(MESSAGE_DETAIL, {
         message: a.message,
-        text: format === "text" || format === "both",
         headers: !!a.include_headers,
-        source: wantHtml,
+        source: wantHtml || wantText,
+        max_source: MAX_SOURCE_BYTES,
         mark_read: markRead,
       });
+      // Text and HTML come from the raw source: asking Mail for its rendered text freezes
+      // Mail's window while it lays out the HTML and decodes images.
+      // Emails over 5 MB (big attachments): Mail gives the text; the source isn't sent over.
+      const source: string = o.__source ?? "";
+      const bigText: string | undefined = o.__text;
+      delete o.__source;
+      delete o.__text;
+      if (wantText)
+        o.body = bigText !== undefined ? bigText.replace(/\r\n?/g, "\n").trim() : await textOfSource(source).catch(() => "");
       if (typeof o.body === "string") {
         const w = windowOf(o.body, off, max);
         o.body = w.text;
         if (w.truncated)
           o.body_truncated = { length: w.length, next_offset: w.next_offset };
       }
-      if (wantHtml) {
-        const parsed = await simpleParser(o.__source ?? "");
-        delete o.__source;
+      if (wantHtml && bigText !== undefined) {
+        o.html = null;
+        o.html_note = "The HTML of emails over 5 MB isn't read (use get_message_source or save_attachments).";
+      } else if (wantHtml) {
+        const parsed = await simpleParser(source);
         const html = typeof parsed.html === "string" ? parsed.html : "";
         if (!html) o.html = null;
         else {
@@ -384,8 +427,8 @@ return { message: { account: g.account, mailbox: g.mailbox, id: g.m.id() }, atta
         .describe("Max messages (default 50)"),
       preview_chars: paging.preview_chars,
     }),
-    handler: async (a) => ({
-      data: await jxa(
+    handler: async (a) => {
+      const data = await jxa<any>(
         `
 var g = getMsg(args.message), subj = String(safe(function () { return g.m.subject(); }, ''));
 var RE = /^\\s*((re|fw|fwd|aw|wg|sv|vs|antw|tr|rif|ref|res)(\\[\\d+\\])?\\s*:\\s*)+/i;
@@ -394,7 +437,7 @@ var key = norm(subj);
 if (!key) fail('The message has no subject to match a conversation on.');
 var targets = allMailboxes(g.account ? [g.account] : null, {});
 var f = { subject: subj.replace(RE, '').trim(), oldest_first: true };
-var page = pageOf(collect(targets, f), f, 0, args.limit * 3, { preview: args.preview, recipients: true });
+var page = pageOf(collect(targets, f), f, 0, args.limit * 3, { recipients: true });
 var seen = {}, msgs = [];
 for (var i = 0; i < page.messages.length && msgs.length < args.limit; i++) {
   var s = page.messages[i];
@@ -407,11 +450,12 @@ return { subject: subj, count: msgs.length, messages: msgs };`,
         {
           message: a.message,
           limit: a.limit ?? 50,
-          preview: a.preview_chars ?? 0,
         },
         { timeoutMs: 600_000 },
-      ),
-    }),
+      );
+      await addPreviews(data.messages, a.preview_chars ?? 0);
+      return { data };
+    },
   });
 
   defineTool(env, {
@@ -432,15 +476,14 @@ return { subject: subj, count: msgs.length, messages: msgs };`,
         .optional()
         .describe("Max body characters per message (default 20000)"),
     }),
-    handler: async (a) => ({
-      data: await jxa(
+    handler: async (a) => {
+      const data = await jxa<any>(
         `
 var sel = safe(function () { return Mail.selection(); }, []), out = [], hidden = 0;
 for (var i = 0; i < sel.length && i < 50; i++) {
   var m = sel[i], mb = m.mailbox(), an = mbAccountName(mb), path = mailboxPath(mb, an !== null);
   if (!mailboxPermitted(an, path) || !msgPermitted(m)) { hidden++; continue; }
   var s = summarize(m, an, path, { recipients: true, attachments: true });
-  if (args.body) s.body = clip(safe(function () { return m.content(); }, ''), args.max);
   out.push(s);
 }
 var mbs = [];
@@ -452,9 +495,15 @@ var res = { selected: out, selected_mailboxes: mbs };
 if (hidden) res.hidden = hidden + ' selected message(s) are outside the accounts/mailboxes this server may access';
 if (!out.length && !hidden) res.note = 'Nothing is selected in Mail.';
 return res;`,
-        { body: a.include_body !== false, max: a.max_chars ?? 20_000 },
-      ),
-    }),
+        {},
+      );
+      if (a.include_body !== false && data.selected?.length) {
+        const texts = await textsOf(data.selected);
+        const max = a.max_chars ?? 20_000;
+        data.selected.forEach((m: any, i: number) => (m.body = (texts[i] ?? "").slice(0, max)));
+      }
+      return { data };
+    },
   });
 
   defineTool(env, {

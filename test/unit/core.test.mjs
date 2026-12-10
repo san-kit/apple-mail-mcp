@@ -141,7 +141,7 @@ test("address rules: exact, catch-all wildcard, exclusions", () => {
       APPLE_MAIL_ADDRESSES: "me@example.com, *@example.org, !x@example.org",
     }),
   );
-  assert.deepEqual(p.needles.sort(), ["@example.org", "me@example.com"]);
+  assert.equal("needles" in p, false, "no header pre-filter (it froze Mail)");
   assert.equal(p.local, false, "On My Mac hidden under an address limit");
   assert.equal(p.addresses.length, 3);
 });
@@ -166,7 +166,7 @@ test("lists and mailbox rules", () => {
 });
 
 test("jxa policy: local access and lower-casing", () => {
-  const base = { addresses: null, needles: [] };
+  const base = { addresses: null };
   assert.deepEqual(jxaPolicy(cfg()), {
     accounts: null,
     local: true,

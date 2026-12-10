@@ -16,11 +16,6 @@ export class PolicyError extends Error {
 
 const LOCAL = new Set(["on my mac", "local"]);
 
-/** Longest literal piece of an address pattern, used as a fast "all headers contain" pre-filter. */
-function needleOf(pattern: string): string {
-  return pattern.split("*").sort((a, b) => b.length - a.length)[0] ?? "";
-}
-
 /** Policy object embedded into every JXA script (see prelude.ts). Entries are lower-cased. */
 export function jxaPolicy(cfg: Config) {
   const accounts = cfg.accounts
@@ -42,8 +37,6 @@ export function jxaPolicy(cfg: Config) {
   const localByMailboxes =
     !mailboxes ||
     mailboxes.some((r) => r.account === "*" || r.account === "on my mac");
-  const includes = cfg.addresses?.filter((r) => !r.exclude) ?? [];
-  const needles = includes.map((r) => needleOf(r.pattern));
   return {
     accounts: accounts && accounts.length ? accounts : cfg.accounts ? [] : null,
     local: localByAccounts && localByMailboxes,
@@ -54,11 +47,6 @@ export function jxaPolicy(cfg: Config) {
           exclude: r.exclude,
         }))
       : null,
-    // Only pre-filter when every include has a meaningful literal part.
-    needles:
-      needles.length && needles.every((n) => n.length >= 4)
-        ? [...new Set(needles)]
-        : [],
   };
 }
 

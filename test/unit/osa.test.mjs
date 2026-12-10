@@ -128,7 +128,6 @@ test("jxa: the access policy is embedded as a JSON literal", async () => {
     local: false,
     mailboxes: null,
     addresses: null,
-    needles: [],
   };
   configureRunner({ timeoutMs: 5000, policy });
   try {

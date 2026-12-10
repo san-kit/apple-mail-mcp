@@ -15,7 +15,7 @@ import {
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { Audit } from "../../dist/audit.js";
 import { loadConfig } from "../../dist/config.js";
-import { configureRunner, setExecutor } from "../../dist/osa.js";
+import { configureRunner, setExecutor, setPreludeLimits } from "../../dist/osa.js";
 import { jxaPolicy, Policy } from "../../dist/policy.js";
 import { buildServer } from "../../dist/server.js";
 import { setMaxChars } from "../../dist/tools/util.js";
@@ -23,13 +23,21 @@ import { FakeMail } from "./fake-mail.mjs";
 
 void ClientMemory;
 
-/** A private temp folder (also usable as attachment/output folder in settings). */
+// TEST_SCAN_LIMIT=0 runs every test with Mail filtering every mailbox (the fallback path).
+// TEST_BIG_MAILBOX=1 runs every test as if every mailbox were too big for whole To/Cc lists.
+if (process.env.TEST_SCAN_LIMIT !== undefined || process.env.TEST_BIG_MAILBOX)
+  setPreludeLimits({
+    ...(process.env.TEST_SCAN_LIMIT !== undefined ? { scanMax: Number(process.env.TEST_SCAN_LIMIT) } : {}),
+    ...(process.env.TEST_BIG_MAILBOX ? { recipientListsMax: 0 } : {}),
+  });
+
 /** Tests never reach the real Mail: outside a running test server, every script fails. */
 const noMail = async (language) => {
   throw new Error(`no simulated Mail running (${language} script)`);
 };
 setExecutor(noMail);
 
+/** A private temp folder (also usable as attachment/output folder in settings). */
 export const tmp = (prefix = "amm-t-") => mkdtempSync(join(tmpdir(), prefix));
 
 /**

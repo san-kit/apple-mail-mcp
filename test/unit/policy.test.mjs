@@ -162,30 +162,6 @@ test("jxaPolicy: the policy object survives JSON (it is embedded in every script
   assert.deepEqual(JSON.parse(JSON.stringify(p)), p);
 });
 
-// ---------------------------------------------------------------- jxaPolicy: needles (fast pre-filter)
-
-for (const [addresses, needles] of [
-  ["me@example.com", ["me@example.com"]],
-  ["*@example.org", ["@example.org"]],
-  ["Me@Example.com, *@example.org", ["me@example.com", "@example.org"]],
-  ["*@example.org, @example.org, example.org", ["@example.org"]],
-  ["*@example.com, !sales@example.com", ["@example.com"]],
-  ["*.example.org", [".example.org"]],
-  ["me@example.com, a@*", []],
-  ["*@ab", []],
-  ["*@a.b", ["@a.b"]],
-])
-  test(`jxaPolicy needles for ${JSON.stringify(addresses)} → ${JSON.stringify(needles)}`, () => {
-    assert.deepEqual(
-      jxaPolicy(cfg({ APPLE_MAIL_ADDRESSES: addresses })).needles,
-      needles,
-    );
-  });
-
-test("jxaPolicy: no address limit → no needles", () => {
-  assert.deepEqual(jxaPolicy(cfg()).needles, []);
-});
-
 // ---------------------------------------------------------------- Policy.can / require / settingFor
 
 test("can(read) is always true, even read-only", () => {

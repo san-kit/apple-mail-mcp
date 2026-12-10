@@ -15,13 +15,17 @@ var Mail = Application('Mail');
 function fail(msg) { throw new Error(msg); }
 /** Read a UTF-8 file (large arguments are passed this way). */
 function readUtf8(p) { ObjC.import('Foundation'); return ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(p, $.NSUTF8StringEncoding, null)); }
+/**
+ * Mail itself didn't answer (timed out while busy, quit, lost the connection): that must
+ * stop the script, never read as "no value" or "not found", and never be retried per item.
+ */
+function down(e) { var n = e && e.errorNumber; if (n === -1712 || n === -609 || n === -600) throw e; }
 function safe(f, d) {
   if (d === undefined) d = null;
-  try { var v = f(); return v === undefined || v === null ? d : v; } catch (e) { return d; }
+  try { var v = f(); return v === undefined || v === null ? d : v; } catch (e) { down(e); return d; }
 }
 function iso(d) { if (!d) return null; try { return d.toISOString(); } catch (e) { return null; } }
-function exists(spec) { try { spec.name(); return true; } catch (e) { return false; } }
-function clip(s, n) { s = s === undefined || s === null ? '' : String(s); return n && s.length > n ? s.slice(0, n) : s; }
+function exists(spec) { try { spec.name(); return true; } catch (e) { down(e); return false; } }
 function lc(s) { return String(s === undefined || s === null ? '' : s).toLowerCase(); }
 function addrOf(s) { var m = String(s || '').match(/<([^>]+)>/); return lc(m ? m[1] : s).trim(); }
 /**
@@ -100,30 +104,33 @@ function involvesAllowed(parts) {
   for (var i = 0; i < parts.length; i++) { var es = emailsIn(parts[i]); for (var j = 0; j < es.length; j++) if (addrPermitted(es[j])) return true; }
   return false;
 }
-/** Fast pre-filter Mail evaluates itself ("all headers contain …"); exact check follows. */
-function identityWhose() {
-  if (!addressScoped() || !POLICY.needles || !POLICY.needles.length) return null;
-  var any = POLICY.needles.map(function (n) { return { allHeaders: { _contains: n } }; });
-  return any.length === 1 ? any[0] : { _or: any };
-}
-function andWhose(a, b) { if (!a) return b; if (!b) return a; return { _and: [a, b] }; }
-/** Per-message permission flags for a specifier, in its id order (bulk: 4 Apple events). */
-function identityMask(spec, n) {
-  var mask = [];
-  if (!addressScoped()) { for (var k = 0; k < n; k++) mask.push(true); return mask; }
-  var s = safe(function () { return spec.sender(); }, []), to = safe(function () { return spec.toRecipients.address(); }, []), cc = safe(function () { return spec.ccRecipients.address(); }, []);
-  var orig = safe(function () { return spec.headers.whose({ name: 'original-recipient' }).content(); }, []);
-  for (var i = 0; i < n; i++) mask.push(involvesAllowed([addrOf(s[i]), to[i], cc[i], firstOf(orig[i])]));
+/**
+ * Which messages of a collection are visible under the address limit. Cheapest checks
+ * first, all as one request per collection: sender, then To/Cc. Only messages still
+ * unmatched are checked for an Original-Recipient header (Bcc, catch-all, forwarding),
+ * one message at a time: reading that header for a whole mailbox at once is a single long
+ * request that freezes Mail's window (~1.5 s per 1,000 messages).
+ */
+function identityMask(spec, mb, ids) {
+  var mask = [], n = ids.length, i;
+  if (!addressScoped()) { for (i = 0; i < n; i++) mask.push(true); return mask; }
+  var s = safe(function () { return spec.sender(); }, []), open = [];
+  for (i = 0; i < n; i++) { mask.push(involvesAllowed([addrOf(s[i])])); if (!mask[i]) open.push(i); }
+  if (!open.length) return mask;
+  var to = safe(function () { return spec.toRecipients.address(); }, []), cc = safe(function () { return spec.ccRecipients.address(); }, []), rest = [];
+  for (i = 0; i < open.length; i++) { var k = open[i]; if (involvesAllowed([to[k], cc[k]])) mask[k] = true; else rest.push(k); }
+  for (i = 0; i < rest.length; i++) {
+    var j = rest[i], m = mb.messages.byId(ids[j]);
+    mask[j] = involvesAllowed([firstOf(safe(function () { return m.headers.whose({ name: 'original-recipient' }).content(); }, []))]);
+  }
   return mask;
 }
+/** One message under the address limit: stops at the first check that allows it. */
 function msgPermitted(m) {
   if (!addressScoped()) return true;
-  return involvesAllowed([
-    addrOf(safe(function () { return m.sender(); }, '')),
-    safe(function () { return m.toRecipients.address(); }, []),
-    safe(function () { return m.ccRecipients.address(); }, []),
-    firstOf(safe(function () { return m.headers.whose({ name: 'original-recipient' }).content(); }, []))
-  ]);
+  if (involvesAllowed([addrOf(safe(function () { return m.sender(); }, ''))])) return true;
+  if (involvesAllowed([safe(function () { return m.toRecipients.address(); }, []), safe(function () { return m.ccRecipients.address(); }, [])])) return true;
+  return involvesAllowed([firstOf(safe(function () { return m.headers.whose({ name: 'original-recipient' }).content(); }, []))]);
 }
 /**
  * Only the sender's real address counts (never its display name: "pat@x.com" <evil@y.com>
@@ -133,16 +140,41 @@ function msgPermitted(m) {
 function firstOf(v) { return Array.isArray(v) ? (v.length ? v[0] : '') : (v || ''); }
 /** Messages of a mailbox visible under the policy: { spec, ids, mask } (spec may be a whose-specifier). */
 function visibleSpec(mb, cond) {
-  var c = andWhose(cond || null, identityWhose()), spec = c ? mb.messages.whose(c) : mb.messages;
+  var spec = cond ? mb.messages.whose(cond) : mb.messages;
   var ids = safe(function () { return spec.id(); }, []);
-  return { spec: spec, ids: ids, mask: identityMask(spec, ids.length) };
+  return { spec: spec, ids: ids, mask: identityMask(spec, mb, ids) };
 }
-/** total / unread / flagged counting only visible messages. */
-function mailboxCounts(mb) {
+/**
+ * unread (always), flagged and total counting only visible messages. want: { total, flagged }.
+ * Under an address limit the counted subsets are checked from whole-mailbox lists.
+ */
+function mailboxCounts(mb, want) {
+  want = want || {};
   if (!addressScoped()) return { total: safe(function () { return mb.messages.length; }, 0), unread: safe(function () { return mb.unreadCount(); }, 0) };
-  var v = visibleSpec(mb, null), rd = safe(function () { return v.spec.readStatus(); }, []), fl = safe(function () { return v.spec.flaggedStatus(); }, []), o = { total: 0, unread: 0, flagged: 0 };
-  for (var i = 0; i < v.ids.length; i++) if (v.mask[i]) { o.total++; if (!rd[i]) o.unread++; if (fl[i]) o.flagged++; }
-  return o;
+  var t = { mb: mb }, c = cols(t, ['readStatus', 'flaggedStatus']);
+  if (c) {
+    var all = [], unread = [], flagged = [], o = {};
+    for (var i = 0; i < c.id.length; i++) { all.push(i); if (!c.readStatus[i]) unread.push(i); if (c.flaggedStatus[i]) flagged.push(i); }
+    // null = too many messages would need checking one by one (big mailbox): unknown.
+    var count = function (idx) {
+      var v = visibleAt(t, idx), n = 0, open = [];
+      for (var k = 0; k < v.length; k++) { if (v[k] === true) n++; else if (v[k] === undefined) open.push(idx[k]); }
+      if (open.length > COUNT_CHECK_MAX) return null;
+      for (k = 0; k < open.length; k++) if (msgPermitted(t.mb.messages.byId(c.id[open[k]]))) n++;
+      return n;
+    };
+    o.unread = count(unread);
+    if (want.flagged) o.flagged = count(flagged);
+    if (want.total) o.total = count(all);
+    if (colsStill(t)) return o;
+  }
+  if (t.cols !== null && safe(function () { return mb.messages.length; }, 0) > WHOSE_FALLBACK_MAX)
+    return { unread: null, flagged: want.flagged ? null : undefined, total: want.total ? null : undefined };
+  function visible(cond) { var v = visibleSpec(mb, cond), k = 0; for (var j = 0; j < v.ids.length; j++) if (v.mask[j]) k++; return k; }
+  var r = { unread: visible({ readStatus: false }) };
+  if (want.flagged) r.flagged = visible({ flaggedStatus: true });
+  if (want.total) r.total = visible(null);
+  return r;
 }
 
 var __allowed = null;
@@ -231,7 +263,7 @@ function mailboxPath(mb, inAccount) {
   var parts = [mb.name()], cur = mb;
   for (var d = 0; d < 30; d++) {
     var c;
-    try { c = cur.container(); if (!c) break; c.name(); } catch (e) { break; }
+    try { c = cur.container(); if (!c) break; c.name(); } catch (e) { down(e); break; }
     if (inAccount) { var up = true; try { c.container().name(); } catch (e2) { up = false; } if (!up) break; }
     parts.unshift(c.name());
     cur = c;
@@ -409,7 +441,7 @@ function getMsg(ref) {
     assertPermitted(r);
   } else r = findById(id, ref.account);
   var m = r.mb.messages.byId(id);
-  try { m.id(); } catch (e) { fail('Message id ' + id + ' is not in ' + label(r) + '. Ids change when a message is moved; search again.'); }
+  try { m.id(); } catch (e) { down(e); fail('Message id ' + id + ' is not in ' + label(r) + '. Ids change when a message is moved; search again.'); }
   if (!msgPermitted(m)) fail('Message id ' + id + ' is not available' + NOT_AVAILABLE + '.');
   return { m: m, account: r.account, mailbox: r.path, r: r };
 }
@@ -436,12 +468,11 @@ function summarize(m, account, mailbox, o) {
   if (s.flagged) s.flag_color = FLAG_COLORS[safe(function () { return m.flagIndex(); }, -1)] || null;
   if (o.recipients) { s.to = recips(m.toRecipients); var cc = recips(m.ccRecipients); if (cc.length) s.cc = cc; }
   if (o.attachments) s.attachments = safe(function () { return m.mailAttachments.length; }, 0);
-  if (o.preview) s.preview = clip(String(safe(function () { return m.content(); }, '')).replace(/\s+/g, ' ').trim(), o.preview);
   return s;
 }
 /** summarize(), or null when the message is gone (a server sync removed or moved it meanwhile). */
 function summarizeIfThere(m, account, mailbox, o) {
-  try { return summarize(m, account, mailbox, o); } catch (e) { return null; }
+  try { return summarize(m, account, mailbox, o); } catch (e) { down(e); return null; }
 }
 
 /** Build a Mail "whose" clause from filters that Mail evaluates itself. */
@@ -457,12 +488,10 @@ function buildWhose(f) {
   if (f.before) c.push({ dateReceived: { _lessThan: new Date(f.before) } });
   if (f.from) c.push({ sender: { _contains: f.from } });
   if (f.subject) c.push({ subject: { _contains: f.subject } });
-  if (f.body) c.push({ content: { _contains: f.body } });
   if (f.message_id) c.push({ messageId: f.message_id.replace(/^<|>$/g, '') });
   if (f.query) {
-    var any = [{ subject: { _contains: f.query } }, { sender: { _contains: f.query } }];
-    if (f.query_in_body) any.push({ content: { _contains: f.query } });
-    c.push({ _or: any });
+    // Body text is never matched by Mail (it would render every message): see text.ts.
+    c.push({ _or: [{ subject: { _contains: f.query } }, { sender: { _contains: f.query } }] });
   }
   if (!c.length) return null;
   return c.length === 1 ? c[0] : { _and: c };
@@ -530,7 +559,7 @@ function removeOtherCopies(accountName, mids, skipIds) {
     for (var j = 0; j < ids.length; j++) {
       if (done[ids[j]]) continue;
       done[ids[j]] = 1;
-      try { Mail.delete(targets[i].mb.messages.byId(ids[j])); removed++; } catch (e) {}
+      try { Mail.delete(targets[i].mb.messages.byId(ids[j])); removed++; } catch (e) { down(e); }
     }
   }
   return removed;
@@ -542,40 +571,226 @@ function removeOtherCopies(accountName, mids, skipIds) {
  * Message-ID: INBOX + Important + All Mail are labels on one email) are counted once,
  * keeping the copy in the most real folder. Elsewhere copies are separate emails.
  */
-function collect(targets, f) {
+// ---- whole-mailbox lists
+// Mail re-evaluates a "whose" filter on every property read through it (~0.7 s per read per
+// 1,000 messages, each read freezing Mail's window), but returns one property of every
+// message in a mailbox in a single cheap request (~25-40 ms per 1,000). So mailboxes are
+// filtered here from whole-mailbox lists; Mail's own filter is only a fallback for small
+// mailboxes that change while their lists are read.
+// Measured on a 20,000-message mailbox: a whole-mailbox list of a simple field ~0.5 s (up to
+// ~3 s the first time Mail loads the mailbox); To or Cc addresses ~13 s; one property of one
+// message by id ~10 ms; Mail's own filter > 2 minutes; ranges of messages by position
+// ~2 minutes per 1,000. Hence the limits below.
+var LIMITS = typeof PRELUDE_LIMITS === 'object' && PRELUDE_LIMITS ? PRELUDE_LIMITS : {};
+/** Up to this many messages a mailbox's To/Cc lists are read whole; beyond, messages are checked one by one. */
+var RECIPIENT_LISTS_MAX = 'recipientListsMax' in LIMITS ? LIMITS.recipientListsMax : 2000;
+/** Up to this many messages a Gmail-style label mailbox's Message-ID list is read for listing each email once. */
+var MESSAGE_ID_LISTS_MAX = 'messageIdListsMax' in LIMITS ? LIMITS.messageIdListsMax : 2000;
+/** A mailbox that changes while its lists are read falls back to Mail's own filter only up to this size. */
+var WHOSE_FALLBACK_MAX = 'whoseFallbackMax' in LIMITS ? LIMITS.whoseFallbackMax : 5000;
+/** Most one-by-one address checks a count may need; beyond, the count is reported as unknown (null). */
+var COUNT_CHECK_MAX = 'countCheckMax' in LIMITS ? LIMITS.countCheckMax : 300;
+/** Test hook: mailboxes bigger than this are filtered by Mail (the small-mailbox fallback path). */
+var SCAN_MAX = 'scanMax' in LIMITS ? LIMITS.scanMax : Infinity;
+
+/** Whole-mailbox lists of the given fields (each read once per call); null only under the test hook. */
+function cols(t, names) {
+  if (t.cols === null) return null;
+  if (!t.cols) {
+    if (SCAN_MAX !== Infinity && safe(function () { return t.mb.messages.length; }, 0) > SCAN_MAX) { t.cols = null; return null; }
+    t.cols = { id: safe(function () { return t.mb.messages.id(); }, []) };
+  }
+  for (var i = 0; i < names.length; i++) {
+    var k = names[i];
+    if (k in t.cols) continue;
+    if (k === 'to') t.cols.to = safe(function () { return t.mb.messages.toRecipients.address(); }, []);
+    else if (k === 'cc') t.cols.cc = safe(function () { return t.mb.messages.ccRecipients.address(); }, []);
+    else t.cols[k] = safe(function () { return t.mb.messages[k](); }, []);
+  }
+  return t.cols;
+}
+/** The mailbox still holds exactly the messages its lists were read for (no sync in between). */
+function colsStill(t) {
+  var now = safe(function () { return t.mb.messages.id(); }, []);
+  if (now.join(',') === t.cols.id.join(',')) return true;
+  t.cols = undefined;
+  return false;
+}
+/** List fields a filter needs (see buildWhose for the same filters evaluated by Mail). */
+function filterFields(f) {
+  var n = ['dateReceived'];
+  if (f.unread === true || f.unread === false) n.push('readStatus');
+  if (f.flag_color) n.push('flagIndex');
+  else if (f.flagged === true || f.flagged === false) n.push('flaggedStatus');
+  if (f.junk === true || f.junk === false) n.push('junkMailStatus');
+  if (f.replied === true || f.replied === false) n.push('wasRepliedTo');
+  if (f.from || f.query) n.push('sender');
+  if (f.subject || f.query) n.push('subject');
+  if (f.message_id) n.push('messageId');
+  return n;
+}
+/** buildWhose's conditions, from the lists. "contains" ignores case, as Mail's does. */
+function listMatch(c, i, f) {
+  if ((f.unread === true && c.readStatus[i]) || (f.unread === false && !c.readStatus[i])) return false;
+  if (f.flag_color) { if (c.flagIndex[i] !== FLAG_COLORS.indexOf(f.flag_color)) return false; }
+  else if ((f.flagged === true || f.flagged === false) && !!c.flaggedStatus[i] !== f.flagged) return false;
+  if ((f.junk === true || f.junk === false) && !!c.junkMailStatus[i] !== f.junk) return false;
+  if ((f.replied === true || f.replied === false) && !!c.wasRepliedTo[i] !== f.replied) return false;
+  var d = c.dateReceived[i] ? c.dateReceived[i].getTime() : 0;
+  if (f.since && !(d >= new Date(f.since).getTime())) return false;
+  if (f.before && !(d < new Date(f.before).getTime())) return false;
+  if (f.from && lc(c.sender[i]).indexOf(lc(f.from)) < 0) return false;
+  if (f.subject && lc(c.subject[i]).indexOf(lc(f.subject)) < 0) return false;
+  if (f.message_id && c.messageId[i] !== f.message_id.replace(/^<|>$/g, '')) return false;
+  if (f.query && lc(c.subject[i]).indexOf(lc(f.query)) < 0 && lc(c.sender[i]).indexOf(lc(f.query)) < 0) return false;
+  return true;
+}
+/**
+ * Which of the given list indexes are visible under the address limit: true / false, or
+ * undefined ("not checked yet") when the mailbox is too big for whole To/Cc lists; those are
+ * checked one by one only when used (entryVisible). Senders come from the list; To/Cc from
+ * lists in small mailboxes, then the delivery header of the rest one by one.
+ */
+function visibleAt(t, idx) {
+  if (!addressScoped()) return idx.map(function () { return true; });
+  var c = cols(t, ['sender']), ok = [], open = [], i;
+  for (i = 0; i < idx.length; i++) { ok.push(involvesAllowed([addrOf(c.sender[idx[i]])])); if (!ok[i]) open.push(i); }
+  if (!open.length) return ok;
+  if (c.id.length > RECIPIENT_LISTS_MAX) {
+    for (i = 0; i < open.length; i++) ok[open[i]] = undefined;
+    return ok;
+  }
+  c = cols(t, ['to', 'cc']);
+  for (i = 0; i < open.length; i++) {
+    var k = open[i];
+    if (involvesAllowed([c.to[idx[k]], c.cc[idx[k]]])) { ok[k] = true; continue; }
+    var m = t.mb.messages.byId(c.id[idx[k]]);
+    ok[k] = involvesAllowed([firstOf(safe(function () { return m.headers.whose({ name: 'original-recipient' }).content(); }, []))]);
+  }
+  return ok;
+}
+/** Visibility of a collected entry, checked on first use when it was left open (big mailbox). */
+function entryVisible(e) {
+  if (e.check) { e.check = false; e.hidden = !msgPermitted(e.t.mb.messages.byId(e.id)); }
+  return !e.hidden;
+}
+
+/**
+ * Messages matching f across targets as entries { id, t, d, x?, check? } (newest first, or
+ * oldest first). In big mailboxes under an address limit entries may be left unchecked
+ * (check: true): consumers decide with entryVisible() when they actually use one.
+ */
+function collect(targets, f, extra) {
   var cond = buildWhose(f), out = [], seen = {}, dedupe = targets.length > 1;
+  function add(t, e, mid) {
+    if (mid) {
+      var key = (t.account || '') + '\u0000' + mid;
+      if (key in seen) { var k = seen[key]; if (folderRank(t) < folderRank(out[k].t)) out[k] = e; return; }
+      seen[key] = out.length;
+    }
+    out.push(e);
+  }
   for (var i = 0; i < targets.length; i++) {
-    var t = targets[i], v = visibleSpec(t.mb, cond);
+    // Gmail-style accounts: one email is in several label mailboxes with the same id; it is
+    // listed once by id (and by Message-ID where that list is affordable: ~0.35 s per 1,000).
+    var t = targets[i], labels = dedupe && hasLabels(t.account), done = false, useMid = false;
+    for (var attempt = 0; attempt < 2 && !done; attempt++) {
+      var c = cols(t, []);
+      if (!c) break;
+      useMid = labels && c.id.length <= MESSAGE_ID_LISTS_MAX;
+      c = cols(t, filterFields(f).concat(extra || [], useMid ? ['messageId'] : []));
+      var idx = [], vis, found = [];
+      for (var n = 0; n < c.id.length; n++) if (listMatch(c, n, f)) idx.push(n);
+      vis = visibleAt(t, idx);
+      for (n = 0; n < idx.length; n++) if (vis[n] !== false) found.push({ r: idx[n], check: vis[n] === undefined });
+      if (!colsStill(t)) continue;
+      for (n = 0; n < found.length; n++) {
+        var r = found[n].r, d = c.dateReceived[r], ent = { id: c.id[r], t: t, d: d ? d.getTime() : 0 };
+        if (found[n].check) ent.check = true;
+        if (extra) { ent.x = {}; for (var q0 = 0; q0 < extra.length; q0++) ent.x[extra[q0]] = c[extra[q0]][r]; }
+        add(t, ent, labels ? (useMid && c.messageId[r]) || 'id:' + c.id[r] : null);
+      }
+      done = true;
+    }
+    if (done) continue;
+    // Lists unavailable (test hook) or the mailbox kept changing while read (syncing): Mail
+    // filters it, which is only bearable for small mailboxes.
+    if (t.cols !== null && safe(function () { return t.mb.messages.length; }, 0) > WHOSE_FALLBACK_MAX)
+      fail('Mailbox "' + t.path + '" is changing while it is read (Mail is syncing it); try again in a moment.');
+    var v = visibleSpec(t.mb, cond);
     if (!v.ids.length) continue;
     var dates = safe(function () { return v.spec.dateReceived(); }, []);
-    var mids = dedupe && hasLabels(t.account) ? safe(function () { return v.spec.messageId(); }, []) : [];
+    var ex = (extra || []).map(function (p) { return safe(function () { return v.spec[p](); }, []); });
+    var mids = labels ? safe(function () { return v.spec.messageId(); }, []) : [];
     for (var j = 0; j < v.ids.length; j++) {
       if (!v.mask[j]) continue;
       var e = { id: v.ids[j], t: t, d: dates[j] ? dates[j].getTime() : 0 };
-      if (mids[j]) {
-        var key = (t.account || '') + '\u0000' + mids[j];
-        if (key in seen) { var k = seen[key]; if (folderRank(t) < folderRank(out[k].t)) out[k] = e; continue; }
-        seen[key] = out.length;
-      }
-      out.push(e);
+      if (extra) { e.x = {}; for (var q = 0; q < extra.length; q++) e.x[extra[q]] = ex[q][j]; }
+      add(t, e, mids[j]);
     }
   }
   out.sort(function (a, b) { return f.oldest_first ? a.d - b.d : b.d - a.d; });
   return out;
 }
 
+/** Candidates for a filter the server finishes (body text): newest first, with subject and sender. */
+function candidateRows(targets, f) {
+  var entries = collect(targets, f, ['subject', 'sender']), post = needsPost(f), out = [];
+  for (var i = 0; i < entries.length; i++) {
+    var e = entries[i];
+    if (post && !postMatch(e.t.mb.messages.byId(e.id), f)) continue;
+    var row = { account: e.t.account, mailbox: e.t.path, id: e.id, date: e.d, subject: String(e.x.subject || ''), sender: String(e.x.sender || '') };
+    // Not checked against the address limit yet: reading its text (getMsg) does that check.
+    if (e.check) row.unchecked = true;
+    out.push(row);
+  }
+  return out;
+}
+
+/** Summary fields of the mailbox's listed messages from its lists; null = read messages one by one. */
+function bulkFields(t) {
+  if (t.bulk !== undefined) return t.bulk;
+  t.bulk = null;
+  var c = cols(t, ['dateReceived', 'sender', 'subject', 'readStatus', 'flaggedStatus', 'flagIndex']);
+  if (!c || !colsStill(t)) return null;
+  var b = { date: c.dateReceived, from: c.sender, subject: c.subject, read: c.readStatus, flagged: c.flaggedStatus, flag: c.flagIndex, at: {} };
+  for (var i = 0; i < c.id.length; i++) b.at[c.id[i]] = i;
+  t.bulk = b;
+  return b;
+}
+/** Summary of a listed message from its mailbox's bulk fields; null = no longer there; undefined = read it directly. */
+function bulkRow(e, o) {
+  var b = bulkFields(e.t);
+  if (!b) return undefined;
+  var k = b.at[e.id];
+  if (k === undefined) return null;
+  var s = { id: e.id, account: e.t.account, mailbox: e.t.path, date: iso(b.date[k]), from: b.from[k] || '', subject: b.subject[k] || '', read: b.read[k], flagged: !!b.flagged[k] };
+  if (s.flagged) s.flag_color = FLAG_COLORS[b.flag[k]] || null;
+  if (o && (o.recipients || o.attachments)) {
+    var m = e.t.mb.messages.byId(e.id);
+    if (o.recipients) { s.to = recips(m.toRecipients); var cc = recips(m.ccRecipients); if (cc.length) s.cc = cc; }
+    if (o.attachments) s.attachments = safe(function () { return m.mailAttachments.length; }, 0);
+  }
+  return s;
+}
+
 function pageOf(entries, f, offset, limit, sumOpts) {
-  var post = needsPost(f), res = [], matched = 0, gone = 0, i = 0;
+  var post = needsPost(f), res = [], matched = 0, gone = 0, hidden = 0, i = 0;
   for (; i < entries.length && res.length < limit; i++) {
-    var e = entries[i], m = e.t.mb.messages.byId(e.id);
+    var e = entries[i];
+    if (!entryVisible(e)) { hidden++; continue; }
+    var m = e.t.mb.messages.byId(e.id);
     if (post && !postMatch(m, f)) continue;
     if (matched++ < offset) continue;
-    var row = summarizeIfThere(m, e.t.account, e.t.path, sumOpts);
+    var row = bulkRow(e, sumOpts);
+    if (row === undefined) row = summarizeIfThere(m, e.t.account, e.t.path, sumOpts);
     if (row) res.push(row); else { gone++; matched--; }
   }
-  var out = { messages: res, offset: offset };
-  if (post) out.has_more = i < entries.length;
-  else { out.total = entries.length - gone; out.has_more = i < entries.length; }
+  var out = { messages: res, offset: offset, has_more: i < entries.length };
+  // Exact only when every entry was checked (big mailboxes under an address limit check lazily).
+  var unchecked = false;
+  for (var u = i; u < entries.length && !unchecked; u++) if (entries[u].check) unchecked = true;
+  if (!post && !unchecked) out.total = entries.length - gone - hidden;
   return out;
 }
 
@@ -649,7 +864,7 @@ function outgoingInfo(om) {
 /** An open compose window by id (invisible compose messages, e.g. left by other tools, are ignored). */
 function outgoingById(id) {
   var om = Mail.outgoingMessages.byId(id);
-  try { om.id(); } catch (e) { fail('No open compose message with outgoing_id ' + id + '; see list_outgoing_messages.'); }
+  try { om.id(); } catch (e) { down(e); fail('No open compose message with outgoing_id ' + id + '; see list_outgoing_messages.'); }
   if (safe(function () { return om.visible(); }, true) === false) fail('No open compose message with outgoing_id ' + id + '; see list_outgoing_messages.');
   if (!senderPermitted(safe(function () { return om.sender(); }, ''))) fail('That compose message belongs to an account this server may not access.');
   return om;
@@ -690,7 +905,7 @@ function settleDraft(subject, t0, want) {
   }
   if (!found.length) return { draft: null };
   var keep = found[0], removed = 0, handled = [keep.id];
-  for (var k = 1; k < found.length; k++) { handled.push(found[k].id); try { Mail.delete(found[k].m); removed++; } catch (e) {} }
+  for (var k = 1; k < found.length; k++) { handled.push(found[k].id); try { Mail.delete(found[k].m); removed++; } catch (e) { down(e); } }
   // Gmail: older server versions of this draft (same Message-ID, other ids) can linger in All Mail.
   var mid = safe(function () { return keep.m.messageId(); });
   if (mid) removed += removeOtherCopies(keep.box.account, [mid], handled);
