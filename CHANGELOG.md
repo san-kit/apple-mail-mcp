@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.2
+
+Mail stays responsive: no more spinning wheel while the AI reads, searches or organizes mail.
+
+- Email text (reading, previews, body search, replies, forwards, insights) comes from the raw message instead of Mail's rendered text. Rendering laid out every HTML email and its images on Mail's main thread: one Gmail inbox froze Mail for minutes.
+- Body searches run in the server, newest first, and stop after 25 seconds with a note on how far they got and how to continue. Bulk changes with a body filter still check every email.
+- Address limits (`APPLE_MAIL_ADDRESSES`) no longer freeze Mail: senders and recipients are checked first, the delivery header only for the few emails left, one at a time. Listing accounts went from 17 s to about 1 s with an address limit.
+- Lists and searches read each mailbox's fields in one request each instead of several requests per email: 200 messages in about half a second instead of 10 s.
+- Filters (unread, flags, dates, sender, subject…) are applied by the server to those lists. Mail's own filter re-runs on every read and takes minutes on a 20,000-message mailbox; it is now only a fallback for small mailboxes that change while being read.
+- Big mailboxes (over 2,000 messages) under an address limit: emails are checked one by one, only as far as a page needs. Totals that would need checking thousands of emails are left out, and such counts are `null` (unknown), instead of freezing Mail.
+- Gmail labels: each email is listed once by its id (the same in every label), so big label mailboxes don't need the slow Message-ID list.
+- Emails over 5 MB (big attachments) aren't sent over whole to read their text: Mail gives the text; `get_message` returns no HTML for them, with a note.
+- `list_messages` sorts mailboxes over 3,000 messages newest first too, like smaller ones.
+- Bulk selections (`where`) look messages up only when a per-message filter or the sample needs them.
+- A rename the server undoes a few seconds later is reported on every account (seen with Gmail), not only Outlook.
+- When Mail doesn't answer, the error says so instead of reporting "no results" or "account not available", and work stops instead of being retried per email.
+- `scripts/bench.mjs` measures, against the real Mail, how long typical requests take and how long Mail's window freezes.
+
 ## 1.0.1
 
 - Saved attachments and exports get file names of at most 200 bytes, so very long non-English or emoji names also save on network shares and external drives, and a shortened name keeps its extension.
