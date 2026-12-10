@@ -1011,6 +1011,7 @@ npm run test:fake      # tools against the simulated Mail
 npm run test:mail      # live: reads your real Mail, organizes copies in a local test folder
 npm run test:accounts  # live: end-to-end on real accounts (see below)
 npm run call -- --list # list tools over a real MCP connection
+node scripts/bench.mjs # live: how long typical requests take and how long Mail's window freezes
 node scripts/build-mcpb.mjs   # build the Claude Desktop extension into build/
 ```
 
