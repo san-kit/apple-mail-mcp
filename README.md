@@ -1023,6 +1023,7 @@ Over 2,000 automated tests run in a few seconds without Mail, plus two live suit
    - These tests check what each tool returns *and* what happened to the mail.
    - That includes the access limits enforced inside the scripts, every popup path, both protocol versions and the audit log.
    - They run on any OS, in CI.
+   - Two extra modes run the same tests on the paths very large mailboxes take: `TEST_BIG_MAILBOX=1 npm run test:fake` (address limits checked email by email) and `TEST_SCAN_LIMIT=0 npm run test:fake` (Mail's own filter, the fallback for small mailboxes that change while being read).
 3. **Live tests** use your real Mail:
    - `test:mail` reads mail and organizes copies inside one local folder. Create an On My Mac folder named `MCP Test` first, or set `APPLE_MAIL_TEST_MAILBOX`.
    - `test:accounts` is the full end-to-end run on real accounts. Set `APPLE_MAIL_TEST_ACCOUNTS="Gmail,Outlook,iCloud"` (your account names in Mail). Add `APPLE_MAIL_TEST_SEND=1` to also send test emails in a ring between *those* accounts. Everything is tagged "MCP Test <run id>", goes only to the tested accounts' own addresses, and is moved to Trash at the end. The test folder `MCP Test` is reused, because Mail can't delete folders by script.

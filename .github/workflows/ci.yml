@@ -32,6 +32,10 @@ jobs:
           git checkout -- package.json
       - name: Build and test (unit + simulated Mail)
         run: npm test
+      - name: Simulated Mail again, with Mail filtering every mailbox (the fallback path)
+        run: TEST_SCAN_LIMIT=0 npm run test:fake
+      - name: Simulated Mail again, as if every mailbox were very large
+        run: TEST_BIG_MAILBOX=1 npm run test:fake
       - name: Package contents
         run: |
           npm pack --dry-run --json > pack.json
